@@ -12,10 +12,13 @@ use crate::StringTyped;
 /// Check if the given facet is valid.
 ///
 /// An empty facet is valid. Facets must not contain the dot segments
-/// `.` and `..` when split at slashes `/`.
+/// `.` and `..` when split at slashes `/`. A date-like suffix must not
+/// be preceded by whitespace.
 #[must_use]
 pub fn is_valid(facet: &str) -> bool {
-    crate::is_valid_component(facet) && !has_dot_segment(facet)
+    crate::is_valid_component(facet)
+        && !has_dot_segment(facet)
+        && !has_invalid_date_like_suffix(facet)
 }
 
 /// Check if any of the segments separated by slashes `/` is `.` or `..`.
@@ -59,16 +62,16 @@ pub fn has_date_like_suffix(facet: &str) -> bool {
 /// a whitespace i.e. the facet either equals the date-like suffix
 /// or the separator is preceded by a non-whitespace character.
 pub(crate) fn date_like_suffix(facet: &str) -> Option<&str> {
-    debug_assert!(is_valid(facet));
     try_split_into_prefix_and_date_like_suffix(facet)
         .filter(|(prefix, _)| !prefix.ends_with(char::is_whitespace))
         .map(|(_, suffix)| suffix)
 }
 
 /// Split a facet into a prefix and the date-like suffix.
+///
+/// Also splits invalid facets with whitespace before the date-like suffix.
 #[must_use]
 pub fn try_split_into_prefix_and_date_like_suffix(facet: &str) -> Option<(&str, &str)> {
-    debug_assert!(is_valid(facet));
     let prefix_len = facet.len().checked_sub(DATE_LIKE_SUFFIX_LEN)?;
     // Fails if `prefix_len` is not on a char boundary, i.e. if the
     // suffix would start in the middle of a multi-byte character.
@@ -87,9 +90,10 @@ fn is_date_like_suffix(suffix: &str) -> bool {
 }
 
 /// Split a facet into a prefix and parse the date suffix.
+///
+/// Also splits invalid facets with whitespace before the date-like suffix.
 #[must_use]
 pub fn try_split_into_prefix_and_parse_date_suffix(facet: &str) -> Option<(&str, Option<Date>)> {
-    debug_assert!(is_valid(facet));
     let (prefix, date_suffix) = try_split_into_prefix_and_date_like_suffix(facet)?;
     let date = Date::strptime(DATE_LIKE_SUFFIX_FORMAT, date_suffix).ok();
     Some((prefix, date))
@@ -103,9 +107,9 @@ const DATE_LIKE_SUFFIX_LEN: usize = 1 + 8;
 /// Check a string for an invalid date-like suffix.
 ///
 /// Date-like suffixes that are preceded by a whitespace character are invalid.
+/// This is already covered by [`is_valid()`].
 #[must_use]
 pub fn has_invalid_date_like_suffix(facet: &str) -> bool {
-    debug_assert!(is_valid(facet));
     try_split_into_prefix_and_date_like_suffix(facet)
         .is_some_and(|(prefix, _)| prefix.ends_with(char::is_whitespace))
 }

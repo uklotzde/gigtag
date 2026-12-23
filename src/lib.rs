@@ -172,7 +172,6 @@ where
         // accessors, which only debug-assert their validity.
         self.label.is_valid()
             && self.facet.is_valid()
-            && !facet::has_invalid_date_like_suffix(self.facet.as_ref())
             && self.props.iter().all(Property::is_valid)
             && (self.has_label()
                 || (self.has_facet() && (self.has_props() || self.facet().has_date_like_suffix())))
@@ -360,9 +359,6 @@ where
         let facet = percent_decode_str(facet_encoded).decode_utf8()?;
         if !facet::is_valid(&facet) {
             bail!("invalid facet '{facet}'");
-        }
-        if facet::has_invalid_date_like_suffix(&facet) {
-            bail!("facet with invalid date-like suffix '{facet}'");
         }
         let mut props = vec![];
         let query = url.query().unwrap_or_default();

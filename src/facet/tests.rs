@@ -120,3 +120,14 @@ fn facets_with_dot_segments_are_invalid() {
         assert!(super::is_valid(facet), "{facet}");
     }
 }
+
+#[test]
+fn facets_with_whitespace_before_date_like_suffix_are_invalid() {
+    for facet in ["a @20220625", "a\t@20220625", "a\u{a0}@00000000"] {
+        assert!(!super::is_valid(facet), "{facet}");
+        assert!(!facet.to_owned().is_valid(), "{facet}");
+    }
+    for facet in ["@20220625", "a@20220625", "a b@20220625", "a 20220625"] {
+        assert!(super::is_valid(facet), "{facet}");
+    }
+}

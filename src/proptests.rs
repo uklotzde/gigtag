@@ -48,8 +48,7 @@ fn valid_facet() -> impl Strategy<Value = String> {
         "invalid facet",
         |(prefix, suffix)| {
             let facet = prefix + suffix.as_deref().unwrap_or_default();
-            (facet::is_valid(&facet) && !facet::has_invalid_date_like_suffix(&facet))
-                .then_some(facet)
+            facet::is_valid(&facet).then_some(facet)
         },
     )
 }
