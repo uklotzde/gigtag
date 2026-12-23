@@ -23,24 +23,11 @@ pub fn is_valid(facet: &str) -> bool {
 
 /// Check if any of the segments separated by slashes `/` is `.` or `..`.
 ///
-/// The URL parser removes those segments from the path.
+/// URL parsers remove those segments from the path.
 fn has_dot_segment(facet: &str) -> bool {
-    facet.split('/').any(is_dot_segment)
-}
-
-fn is_dot_segment(segment: &str) -> bool {
-    matches!(segment, "." | "..")
-}
-
-/// Check if any of the segments of the encoded facet is `.` or `..`.
-///
-/// The URL parser also removes percent-encoded dot segments like `%2E`
-/// from the path. These cannot be detected after parsing the URL.
-pub(crate) fn has_encoded_dot_segment(facet_encoded: &str) -> bool {
-    // Segments must be decoded separately, i.e. `%2F` is not a separator.
-    facet_encoded.split('/').any(|segment| {
-        is_dot_segment(&percent_encoding::percent_decode_str(segment).decode_utf8_lossy())
-    })
+    facet
+        .split('/')
+        .any(|segment| matches!(segment, "." | ".."))
 }
 
 /// Check if the given facet is empty.

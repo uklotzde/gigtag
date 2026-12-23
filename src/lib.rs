@@ -7,12 +7,11 @@
 
 pub mod docs;
 
-use std::{borrow::Cow, cmp::Reverse, fmt, str::FromStr, sync::LazyLock};
+use std::{borrow::Cow, cmp::Reverse, fmt, str::FromStr};
 
 use anyhow::bail;
 use derive_more::{Display, Error};
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
-use url::Url;
 
 pub mod facet;
 pub use self::facet::Facet;
@@ -209,7 +208,7 @@ mod encoding {
     /// The colon `:` is added to prevent that a facet prefix is
     /// interpreted as the URL scheme, e.g. `genre` in `genre:house`.
     ///
-    /// The backslash `\` is added, because the URL parser treats
+    /// The backslash `\` is added, because URL parsers treat
     /// it like a slash `/` at the start of the path.
     pub(super) const FACET: &AsciiSet = &PATH.add(b':').add(b'\\');
 }
@@ -278,11 +277,17 @@ pub enum DecodeError {
     Parse(anyhow::Error),
 }
 
-// Workaround to prevent RelativeUrlWithoutBase errors
-// when parsing relative URLs. The leading slash has to
-// be skipped in the resulting path.
-static DUMMY_BASE_URL_WITH_ABSOLUTE_PATH: LazyLock<Url> =
-    LazyLock::new(|| "dummy:///".parse().unwrap());
+/// Check if the encoded input starts with a URI scheme.
+///
+/// <https://www.rfc-editor.org/rfc/rfc3986#section-3.1>
+fn starts_with_scheme(encoded: &str) -> bool {
+    encoded.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
 
 impl<F, L, N, V> Tag<F, L, N, V>
 where
@@ -320,49 +325,33 @@ where
         if encoded.is_empty() {
             bail!("empty encoded input");
         }
-        // The URL parser silently removes ASCII tab and newline characters
-        // and leading/trailing control characters. All control characters
-        // are percent-encoded when encoding a tag.
+        // All control characters are percent-encoded when encoding a tag.
         if encoded.contains(|c: char| c.is_ascii_control()) {
             bail!("control character in encoded input");
         }
-        // The URL parser treats a leading backslash like a leading slash.
-        if encoded.starts_with(['/', '\\']) {
-            bail!("encoded input starts with leading slash `/` or backslash `\\`");
+        // URL parsers treat a leading backslash like a leading slash. A leading
+        // slash is rejected when validating the decoded facet.
+        if encoded.starts_with('\\') {
+            bail!("encoded input starts with a backslash `\\`");
         }
-        // The URL parser removes dot segments from the path, which
-        // must be detected before parsing the input.
-        let facet_encoded = encoded.split(['?', '#']).next().unwrap_or_default();
-        if facet::has_encoded_dot_segment(facet_encoded) {
-            bail!("dot segment `.` or `..` in encoded facet '{facet_encoded}'");
+        // The first `#` starts the fragment, which might contain any
+        // of the other separators.
+        let (path_and_query, fragment) = encoded.split_once('#').unwrap_or((encoded, ""));
+        let (path, query) = path_and_query
+            .split_once('?')
+            .unwrap_or((path_and_query, ""));
+        if starts_with_scheme(path) {
+            bail!("encoded input starts with a scheme");
         }
-        let base_url = &*DUMMY_BASE_URL_WITH_ABSOLUTE_PATH;
-        let parse_options = Url::options().base_url(Some(base_url));
-        let url = parse_options.parse(encoded)?;
-        if url.scheme() != base_url.scheme() || url.has_host() || !url.username().is_empty() {
-            bail!("invalid encoded input");
-        }
-        let fragment = url.fragment().unwrap_or_default();
-        debug_assert_eq!(fragment.trim(), fragment);
         let label = percent_decode_str(fragment).decode_utf8()?;
         if !label::is_valid(&label) {
             bail!("invalid label '{label}'");
         }
-        // The leading slash in the path from the dummy base URL needs to be skipped.
-        // The path is empty if the URL parser recognized an empty authority,
-        // e.g. for inputs like `\\/` or `\0//`.
-        let path = url.path();
-        debug_assert_eq!(path.trim(), path);
-        let Some(facet_encoded) = path.strip_prefix('/') else {
-            bail!("invalid encoded input");
-        };
-        let facet = percent_decode_str(facet_encoded).decode_utf8()?;
+        let facet = percent_decode_str(path).decode_utf8()?;
         if !facet::is_valid(&facet) {
             bail!("invalid facet '{facet}'");
         }
         let mut props = vec![];
-        let query = url.query().unwrap_or_default();
-        debug_assert_eq!(query.trim(), query);
         if !query.is_empty() {
             for name_value_encoded in query.split('&') {
                 let (name_encoded, value_encoded) = name_value_encoded

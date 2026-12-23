@@ -533,7 +533,7 @@ fn reorder_and_dedup_non_adjacent_tags_with_properties() {
 
 #[test]
 fn decode_should_reject_input_with_an_empty_authority() {
-    // The URL parser treats backslashes like slashes and strips
+    // URL parsers treat backslashes like slashes and strip
     // leading control characters, resulting in an empty path.
     for encoded in ["\\/", "\\\\", "\\\\#label", "\0//", "\0//#label"] {
         assert!(Tag::decode_str(encoded).is_err(), "{encoded:?}");
@@ -553,7 +553,7 @@ fn encode_and_decode_facet_with_colon() {
     let encoded = tag.encode();
     assert_eq!("genre%3Ahouse#label", encoded);
     assert_eq!(tag, encoded.parse().unwrap());
-    // A raw colon is interpreted as URL scheme separator
+    // A raw colon is interpreted as a URI scheme separator
     assert!("genre:house#label".parse::<Tag>().is_err());
 }
 
@@ -582,7 +582,7 @@ fn encode_and_decode_facet_with_backslashes() {
 
 #[test]
 fn decode_should_reject_input_with_a_leading_backslash() {
-    // The URL parser treats a leading backslash like a leading slash
+    // URL parsers treat a leading backslash like a leading slash
     for encoded in ["\\", "\\a", "\\#label", "\\a#label", "\\?a=b#label"] {
         assert!(Tag::decode_str(encoded).is_err(), "{encoded:?}");
     }
@@ -649,4 +649,29 @@ fn decode_should_reject_dot_segments_in_facet() {
     let tag = "%252E#label".parse::<Tag>().unwrap();
     assert_eq!("%2E", tag.facet());
     assert_eq!("%252E#label", tag.encode());
+}
+
+#[test]
+fn decode_should_reject_input_with_a_scheme() {
+    for encoded in [
+        "https://#label",
+        "https://host/facet#label",
+        "genre:house#label",
+        "a+b-c.1:facet#label",
+        // Used to be decoded as the facet "foo"
+        "dummy:/foo#label",
+        "dummy:///foo#label",
+        "DUMMY:/foo@20220625",
+    ] {
+        assert!(Tag::decode_str(encoded).is_err(), "{encoded:?}");
+    }
+    // The text before the colon is not a valid scheme
+    let tag = "1:2#label".parse::<Tag>().unwrap();
+    assert_eq!("1:2", tag.facet());
+    // Colons in the label or properties are not affected
+    let tag = "a?b:c=d:e#f:g".parse::<Tag>().unwrap();
+    assert_eq!("a", tag.facet());
+    assert_eq!("b:c", tag.props()[0].name());
+    assert_eq!("d:e", tag.props()[0].value());
+    assert_eq!("f:g", tag.label());
 }
