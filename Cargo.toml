@@ -36,12 +36,9 @@ compact_str = ["dep:compact_str"]
 smol_str = ["dep:smol_str"]
 
 [lints.rust]
-future_incompatible = "warn"
 let_underscore = "warn"
 missing_debug_implementations = "warn"
 rust_2018_idioms = "warn"
-rust_2021_compatibility = "warn"
-rust_2024_compatibility = "warn"
 unreachable_pub = "warn"
 unsafe_code = "warn"
 unused = "warn"
