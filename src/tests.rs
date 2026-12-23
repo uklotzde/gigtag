@@ -348,6 +348,36 @@ fn decode_and_reencode_tags_partially() {
 }
 
 #[test]
+fn reencode_should_preserve_original_tokens() {
+    for text in [
+        "Is it good really?yes",
+        "Live Café#1",
+        "100%#1",
+        "comment played@20220625?# a/b:c#label #%c3%a4",
+        // Equal tags with different tokens
+        "#%C3%A4 #ä #%c3%a4 #ä",
+    ] {
+        let decoded = DecodedTags::decode_str(text);
+        assert!(!decoded.tags.is_empty(), "{text}");
+        let mut encoded = String::new();
+        decoded.encode_into(&mut encoded).unwrap();
+        assert_eq!(text, encoded);
+        assert_eq!(text, decoded.reencode());
+    }
+}
+
+#[test]
+fn reencode_modified_tags_with_original_tokens() {
+    let mut decoded = DecodedTags::decode_str("text: #ö #ü #ä #ä");
+    assert_eq!(4, decoded.tags.len());
+    decoded.tags[1].label = "é".into();
+    decoded.tags.push("#new%20tag".parse().unwrap());
+    decoded.reorder_and_dedup();
+    // Only the modified tag is encoded anew
+    assert_eq!("text: #new%20tag #ä #%C3%A9 #ö", decoded.reencode());
+}
+
+#[test]
 fn reorder_and_dedup1() {
     let mut decoded = DecodedTags::decode_str(
         " Arbitrary comments with\twhitespace  before the first\n valid gig tag\t #b \

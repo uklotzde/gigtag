@@ -182,6 +182,9 @@ The text before the first decoded tag is preserved as the _undecoded prefix_, in
 whitespace. When re-encoding, the tags are appended to the undecoded prefix, separated by a single
 space. A space is also inserted after the prefix if it does not end with whitespace.
 
+Decoded tags that have not been modified are written with their original token, even if encoding the
+tag would result in a different token, e.g. `#Ä` instead of `#%C3%84`.
+
 Only whitespace between and after the tags can change during such a round trip. Words at the end of
 the preceding text that happen to be valid tags are decoded as tags (false positives), but they are
 re-encoded unchanged.

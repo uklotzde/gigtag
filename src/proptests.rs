@@ -127,6 +127,11 @@ proptest! {
         let mut decoded = DecodedTags::decode_str(&input);
         prop_assert!(decoded.tags.iter().all(Tag::is_valid));
         let reencoded = decoded.clone().reencode();
+        // Only whitespace might change
+        prop_assert!(
+            input.split_whitespace().eq(reencoded.split_whitespace()),
+            "{input:?} -> {reencoded:?}"
+        );
         let mut redecoded = DecodedTags::decode_str(&reencoded);
         prop_assert_eq!(&decoded, &redecoded, "{:?} -> {:?}", input, reencoded);
         decoded.reorder_and_dedup();
@@ -147,10 +152,7 @@ proptest! {
         if !tags.is_empty() {
             all_tags.extend(duplicates.iter().map(|index| index.get(&tags).clone()));
         }
-        let mut decoded = DecodedTags {
-            tags: all_tags,
-            undecoded_prefix: String::new(),
-        };
+        let mut decoded = DecodedTags::new(all_tags, String::new());
         decoded.reorder_and_dedup();
         for (i, tag) in decoded.tags.iter().enumerate() {
             prop_assert!(!decoded.tags[i + 1..].contains(tag), "duplicate {tag:?}");

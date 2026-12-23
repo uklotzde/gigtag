@@ -404,6 +404,13 @@ where
     }
 }
 
+/// A decoded tag and the token it has been decoded from
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OriginalToken<F, L, N, V> {
+    tag: Tag<F, L, N, V>,
+    token: String,
+}
+
 /// Tags decoded from a text field
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedTags<F, L, N, V> {
@@ -412,6 +419,11 @@ pub struct DecodedTags<F, L, N, V> {
 
     /// The remaining, undecoded prefix.
     pub undecoded_prefix: String,
+
+    /// All decoded tags with their original tokens.
+    ///
+    /// Empty if encoding the decoded tags reproduces all original tokens.
+    original_tokens: Vec<OriginalToken<F, L, N, V>>,
 }
 
 const JOIN_ENCODED_TOKENS_CHAR: char = ' ';
@@ -423,11 +435,25 @@ where
     N: Name,
     V: Value,
 {
+    /// Create a new instance from tags and an undecoded prefix.
+    #[must_use]
+    pub const fn new(tags: Vec<Tag<F, L, N, V>>, undecoded_prefix: String) -> Self {
+        Self {
+            tags,
+            undecoded_prefix,
+            original_tokens: vec![],
+        }
+    }
+
     /// Decode from a string slice.
+    ///
+    /// The original tokens of the decoded tags are preserved for re-encoding,
+    /// even if they differ from the result of [`Tag::encode()`].
     #[must_use]
     pub fn decode_str(encoded: &str) -> Self {
         let mut undecoded_prefix = encoded;
         let mut tags = vec![];
+        let mut tokens = vec![];
         loop {
             // Skip trailing whitespace, but stop at the first newline character.
             let remainder =
@@ -447,16 +473,38 @@ where
                 break;
             };
             tags.push(tag);
+            tokens.push(next_token);
             undecoded_prefix = next_remainder;
         }
         tags.reverse();
+        tokens.reverse();
         if undecoded_prefix.trim().is_empty() {
             // Discard any preceding whitespace if all tokens have been decoded as tags
             undecoded_prefix = "";
         }
+        let original_tokens = if tags
+            .iter()
+            .zip(&tokens)
+            .all(|(tag, token)| tag.encode() == *token)
+        {
+            vec![]
+        } else {
+            // Decode the tokens again, because the components might not
+            // implement `Clone`.
+            tokens
+                .into_iter()
+                .filter_map(|token| {
+                    Some(OriginalToken {
+                        tag: Tag::decode_str(token).ok()?,
+                        token: token.to_owned(),
+                    })
+                })
+                .collect()
+        };
         Self {
             tags,
             undecoded_prefix: undecoded_prefix.to_owned(),
+            original_tokens,
         }
     }
 
@@ -466,13 +514,16 @@ where
     /// `undecoded_prefix` is not empty and does not end with a
     /// whitespace character.
     ///
+    /// Decoded tags that have not been modified are written with their
+    /// original token. All other tags are encoded with [`Tag::encode_into()`].
+    ///
     /// # Errors
     ///
     /// Returns an [`fmt::Error`] if writing into the buffer fails.
     pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
         write.write_str(&self.undecoded_prefix)?;
         let append_separator = Self::needs_separator_after_prefix(&self.undecoded_prefix);
-        Self::encode_tags_into(append_separator, &self.tags, write)
+        Self::encode_tags_into(append_separator, &self.tags, &self.original_tokens, write)
     }
 
     /// Re-encode the contents.
@@ -483,7 +534,12 @@ where
     pub fn reencode(self) -> String {
         let mut reencoded = self.undecoded_prefix;
         let append_separator = Self::needs_separator_after_prefix(&reencoded);
-        let result = Self::encode_tags_into(append_separator, &self.tags, &mut reencoded);
+        let result = Self::encode_tags_into(
+            append_separator,
+            &self.tags,
+            &self.original_tokens,
+            &mut reencoded,
+        );
         // Writing into a `String` never fails.
         debug_assert!(result.is_ok());
         reencoded
@@ -503,13 +559,24 @@ where
     fn encode_tags_into<W: fmt::Write>(
         mut append_separator: bool,
         tags: &[Tag<F, L, N, V>],
+        original_tokens: &[OriginalToken<F, L, N, V>],
         write: &mut W,
     ) -> fmt::Result {
+        // Equal tags might have different tokens. Each token is used only once
+        // to preserve all of them.
+        let mut unused_tokens = original_tokens.iter().collect::<Vec<_>>();
         for tag in tags {
             if append_separator {
                 write.write_char(JOIN_ENCODED_TOKENS_CHAR)?;
             }
-            tag.encode_into(write)?;
+            if let Some(index) = unused_tokens
+                .iter()
+                .position(|original| original.tag == *tag)
+            {
+                write.write_str(&unused_tokens.remove(index).token)?;
+            } else {
+                tag.encode_into(write)?;
+            }
             append_separator = true;
         }
         Ok(())
