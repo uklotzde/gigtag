@@ -61,7 +61,7 @@ pub fn has_date_like_suffix(facet: &str) -> bool {
 pub(crate) fn date_like_suffix(facet: &str) -> Option<&str> {
     debug_assert!(is_valid(facet));
     try_split_into_prefix_and_date_like_suffix(facet)
-        .filter(|(prefix, _)| !ends_with_whitespace(prefix))
+        .filter(|(prefix, _)| !prefix.ends_with(char::is_whitespace))
         .map(|(_, suffix)| suffix)
 }
 
@@ -72,21 +72,18 @@ pub fn try_split_into_prefix_and_date_like_suffix(facet: &str) -> Option<(&str, 
     let prefix_len = facet.len().checked_sub(DATE_LIKE_SUFFIX_LEN)?;
     // Fails if `prefix_len` is not on a char boundary, i.e. if the
     // suffix would start in the middle of a multi-byte character.
-    let (prefix, date_suffix) = facet.split_at_checked(prefix_len)?;
-    if !is_date_like_suffix(date_suffix) {
-        return None;
-    }
-    (prefix, date_suffix).into()
+    facet
+        .split_at_checked(prefix_len)
+        .filter(|(_, suffix)| is_date_like_suffix(suffix))
 }
 
 /// Check if the given string matches the date-like format `@yyyyMMdd`.
 ///
 /// Only ASCII digits are accepted.
 fn is_date_like_suffix(suffix: &str) -> bool {
-    let Some(digits) = suffix.strip_prefix('@') else {
-        return false;
-    };
-    digits.len() == DATE_LIKE_SUFFIX_LEN - 1 && digits.bytes().all(|b| b.is_ascii_digit())
+    suffix.strip_prefix('@').is_some_and(|digits| {
+        digits.len() == DATE_LIKE_SUFFIX_LEN - 1 && digits.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 /// Split a facet into a prefix and parse the date suffix.
@@ -94,10 +91,8 @@ fn is_date_like_suffix(suffix: &str) -> bool {
 pub fn try_split_into_prefix_and_parse_date_suffix(facet: &str) -> Option<(&str, Option<Date>)> {
     debug_assert!(is_valid(facet));
     let (prefix, date_suffix) = try_split_into_prefix_and_date_like_suffix(facet)?;
-    let date = strtime::parse(DATE_LIKE_SUFFIX_FORMAT, date_suffix)
-        .and_then(|t| t.to_date())
-        .ok();
-    (prefix, date).into()
+    let date = Date::strptime(DATE_LIKE_SUFFIX_FORMAT, date_suffix).ok();
+    Some((prefix, date))
 }
 
 const DATE_LIKE_SUFFIX_FORMAT: &str = "@%Y%m%d";
@@ -112,15 +107,7 @@ const DATE_LIKE_SUFFIX_LEN: usize = 1 + 8;
 pub fn has_invalid_date_like_suffix(facet: &str) -> bool {
     debug_assert!(is_valid(facet));
     try_split_into_prefix_and_date_like_suffix(facet)
-        .is_some_and(|(prefix, _)| ends_with_whitespace(prefix))
-}
-
-fn ends_with_whitespace(s: &str) -> bool {
-    s.chars().next_back().is_some_and(char::is_whitespace)
-}
-
-fn format_date_like_suffix(date: Date) -> Result<String, jiff::Error> {
-    strtime::format(DATE_LIKE_SUFFIX_FORMAT, date)
+        .is_some_and(|(prefix, _)| prefix.ends_with(char::is_whitespace))
 }
 
 /// Common trait for facets
@@ -134,8 +121,7 @@ pub trait Facet: StringTyped + Default + PartialEq + Ord {
     ///
     /// Returns an error if formatting of the given `date` fails.
     fn from_prefix_with_date_suffix(prefix: &str, date: Date) -> Result<Self, jiff::Error> {
-        let suffix = format_date_like_suffix(date)?;
-        Ok(Self::from_format_args(format_args!("{prefix}{suffix}")))
+        Self::from_prefix_args_with_date_suffix(format_args!("{prefix}"), date)
     }
 
     /// Concatenate a prefix and [`Date`] suffix to a facet.
@@ -150,7 +136,7 @@ pub trait Facet: StringTyped + Default + PartialEq + Ord {
         prefix_args: fmt::Arguments<'_>,
         date: Date,
     ) -> Result<Self, jiff::Error> {
-        let suffix = format_date_like_suffix(date)?;
+        let suffix = strtime::format(DATE_LIKE_SUFFIX_FORMAT, date)?;
         Ok(Self::from_format_args(format_args!(
             "{prefix_args}{suffix}"
         )))

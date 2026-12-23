@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: The gigtag authors
 // SPDX-License-Identifier: MPL-2.0
 
-#![expect(clippy::redundant_clone)]
-
 use crate::{Facet as _, Property, StringTyped};
 
 type Tag = super::Tag<String, String, String, String>;
@@ -75,24 +73,15 @@ fn tag_with_only_a_non_date_like_facet_and_props_is_valid() {
     );
 }
 
-#[test]
-fn encode_decode() {
-    let label = String::from_str_slice("My Tag (foo+bar)");
-    let encoded_label = "My%20Tag%20(foo+bar)";
-    let facet =
-        String::from_str_slice("a/date//facet+with ?special#characters and whitespace@20220625");
-    let encoded_facet = "a/date//facet+with%20%3Fspecial%23characters%20and%20whitespace@20220625";
-    let props = vec![
-        Property {
-            name: String::from_str_slice("prop?\n \t1"),
-            value: String::from_str_slice("Hello, World!"),
-        },
-        Property {
-            name: String::from_str_slice("prop #2"),
-            value: String::from_str_slice("0.123"),
-        },
-    ];
-    let encoded_props = "prop?%0A%20%091=Hello,%20World!&prop%20%232=0.123";
+/// Encode and decode all valid combinations of the given components.
+///
+/// Each component is accompanied by its expected encoding.
+#[track_caller]
+fn assert_encode_decode(
+    (label, encoded_label): (&String, &str),
+    (facet, encoded_facet): (&String, &str),
+    (props, encoded_props): (&Vec<Property<String, String>>, &str),
+) {
     let tag = Tag {
         label: label.clone(),
         ..Default::default()
@@ -135,6 +124,31 @@ fn encode_decode() {
 }
 
 #[test]
+fn encode_decode() {
+    let label = String::from_str_slice("My Tag (foo+bar)");
+    let encoded_label = "My%20Tag%20(foo+bar)";
+    let facet =
+        String::from_str_slice("a/date//facet+with ?special#characters and whitespace@20220625");
+    let encoded_facet = "a/date//facet+with%20%3Fspecial%23characters%20and%20whitespace@20220625";
+    let props = vec![
+        Property {
+            name: String::from_str_slice("prop?\n \t1"),
+            value: String::from_str_slice("Hello, World!"),
+        },
+        Property {
+            name: String::from_str_slice("prop #2"),
+            value: String::from_str_slice("0.123"),
+        },
+    ];
+    let encoded_props = "prop?%0A%20%091=Hello,%20World!&prop%20%232=0.123";
+    assert_encode_decode(
+        (&label, encoded_label),
+        (&facet, encoded_facet),
+        (&props, encoded_props),
+    );
+}
+
+#[test]
 fn encode_decode_reserved_and_special_characters() {
     let label = String::from_str_slice("!#$&'()*+,/:;=?@[]%Label~!#$&'()*+,/:;=?@[]");
     let encoded_label = "!#$&'()*+,/:;=?@[]%25Label~!#$&'()*+,/:;=?@[]";
@@ -146,45 +160,11 @@ fn encode_decode_reserved_and_special_characters() {
     }];
     let encoded_props = "!%23$%26'()*+,/:;%3D?@[]%25Name~!%23$%26'()*+,/:;%3D?@[]=!%23$%26'()*+,/:\
                          ;%3D?@[]%25Value~!%23$%26'()*+,/:;%3D?@[]";
-    let tag = Tag {
-        label: label.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        label: label.clone(),
-        facet: facet.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("{encoded_facet}#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        label: label.clone(),
-        props: props.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("?{encoded_props}#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        facet: facet.clone(),
-        props: props.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("{encoded_facet}?{encoded_props}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        label: label.clone(),
-        facet: facet.clone(),
-        props: props.clone(),
-    };
-    let encoded = format!("{encoded_facet}?{encoded_props}#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
+    assert_encode_decode(
+        (&label, encoded_label),
+        (&facet, encoded_facet),
+        (&props, encoded_props),
+    );
 }
 
 #[test]

@@ -9,9 +9,9 @@ pub mod docs;
 
 use std::{borrow::Cow, cmp::Reverse, fmt, str::FromStr, sync::LazyLock};
 
-use anyhow::anyhow;
+use anyhow::bail;
 use derive_more::{Display, Error};
-use percent_encoding::{percent_decode, percent_encode};
+use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 pub mod facet;
@@ -65,7 +65,6 @@ impl StringTyped for crate::compact_str::CompactString {
     }
 
     fn from_format_args(from_format_args: fmt::Arguments<'_>) -> Self {
-        // Copied from implementation of format_compact!();
         crate::compact_str::ToCompactString::to_compact_string(&from_format_args)
     }
 
@@ -88,11 +87,7 @@ impl StringTyped for crate::smol_str::SmolStr {
     }
 
     fn from_format_args(from_format_args: fmt::Arguments<'_>) -> Self {
-        // Copied from implementation of format_smolstr!();
-        let mut w = crate::smol_str::SmolStrBuilder::new();
-        ::core::fmt::Write::write_fmt(&mut w, from_format_args)
-            .expect("a formatting trait implementation returned an error");
-        w.finish()
+        crate::smol_str::ToSmolStr::to_smolstr(&from_format_args)
     }
 
     fn as_str(&self) -> &str {
@@ -175,15 +170,12 @@ where
     pub fn is_valid(&self) -> bool {
         // The components must be checked before invoking any of the
         // accessors, which only debug-assert their validity.
-        if !self.label.is_valid()
-            || !self.facet.is_valid()
-            || facet::has_invalid_date_like_suffix(self.facet.as_ref())
-            || !self.props.iter().all(Property::is_valid)
-        {
-            return false;
-        }
-        self.has_label()
-            || (self.has_facet() && (self.has_props() || self.facet().has_date_like_suffix()))
+        self.label.is_valid()
+            && self.facet.is_valid()
+            && !facet::has_invalid_date_like_suffix(self.facet.as_ref())
+            && self.props.iter().all(Property::is_valid)
+            && (self.has_label()
+                || (self.has_facet() && (self.has_props() || self.facet().has_date_like_suffix())))
     }
 }
 
@@ -239,17 +231,17 @@ where
     /// Returns an [`fmt::Error`] if writing into the buffer fails.
     pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
         debug_assert!(self.is_valid());
-        let encoded_facet = percent_encode(self.facet().as_str().as_bytes(), encoding::FACET);
+        let encoded_facet = utf8_percent_encode(self.facet().as_str(), encoding::FACET);
         write!(write, "{encoded_facet}")?;
         let mut separator = '?';
         for Property { name, value } in self.props() {
-            let encoded_name = percent_encode(name.as_str().as_bytes(), encoding::PROPS);
-            let encoded_value = percent_encode(value.as_str().as_bytes(), encoding::PROPS);
+            let encoded_name = utf8_percent_encode(name.as_str(), encoding::PROPS);
+            let encoded_value = utf8_percent_encode(value.as_str(), encoding::PROPS);
             write!(write, "{separator}{encoded_name}={encoded_value}")?;
             separator = '&';
         }
         if self.has_label() {
-            let encoded_label = percent_encode(self.label().as_str().as_bytes(), encoding::LABEL);
+            let encoded_label = utf8_percent_encode(self.label().as_str(), encoding::LABEL);
             write!(write, "#{encoded_label}")?;
         }
         Ok(())
@@ -293,13 +285,6 @@ pub enum DecodeError {
 static DUMMY_BASE_URL_WITH_ABSOLUTE_PATH: LazyLock<Url> =
     LazyLock::new(|| "dummy:///".parse().unwrap());
 
-/// Percent-decode the input as a UTF-8 string.
-fn percent_decode_utf8(encoded: &[u8]) -> Result<Cow<'_, str>, DecodeError> {
-    percent_decode(encoded)
-        .decode_utf8()
-        .map_err(|err| DecodeError::Parse(err.into()))
-}
-
 impl<F, L, N, V> Tag<F, L, N, V>
 where
     F: Facet,
@@ -319,49 +304,50 @@ where
     ///
     /// Returns a [`DecodeError`] if the encoded input cannot be decoded as a valid tag.
     pub fn decode_str(encoded: &str) -> Result<Self, DecodeError> {
+        let tag = Self::parse_str(encoded).map_err(DecodeError::Parse)?;
+        if !tag.is_valid() {
+            return Err(DecodeError::InvalidTag);
+        }
+        Ok(tag)
+    }
+
+    /// Parse and validate the individual components.
+    ///
+    /// The resulting tag as a whole might still be invalid.
+    fn parse_str(encoded: &str) -> anyhow::Result<Self> {
         if encoded.trim() != encoded {
-            return Err(DecodeError::Parse(anyhow!(
-                "leading/trailing whitespace in encoded input"
-            )));
+            bail!("leading/trailing whitespace in encoded input");
         }
         if encoded.is_empty() {
-            return Err(DecodeError::Parse(anyhow!("empty encoded input")));
+            bail!("empty encoded input");
         }
         // The URL parser silently removes ASCII tab and newline characters
         // and leading/trailing control characters. All control characters
         // are percent-encoded when encoding a tag.
         if encoded.contains(|c: char| c.is_ascii_control()) {
-            return Err(DecodeError::Parse(anyhow!(
-                "control character in encoded input"
-            )));
+            bail!("control character in encoded input");
         }
         // The URL parser treats a leading backslash like a leading slash.
         if encoded.starts_with(['/', '\\']) {
-            return Err(DecodeError::Parse(anyhow!(
-                "encoded input starts with leading slash `/` or backslash `\\`"
-            )));
+            bail!("encoded input starts with leading slash `/` or backslash `\\`");
         }
         // The URL parser removes dot segments from the path, which
         // must be detected before parsing the input.
         let facet_encoded = encoded.split(['?', '#']).next().unwrap_or_default();
         if facet::has_encoded_dot_segment(facet_encoded) {
-            return Err(DecodeError::Parse(anyhow!(
-                "dot segment `.` or `..` in encoded facet '{facet_encoded}'"
-            )));
+            bail!("dot segment `.` or `..` in encoded facet '{facet_encoded}'");
         }
         let base_url = &*DUMMY_BASE_URL_WITH_ABSOLUTE_PATH;
         let parse_options = Url::options().base_url(Some(base_url));
-        let url = parse_options
-            .parse(encoded)
-            .map_err(|err| DecodeError::Parse(err.into()))?;
+        let url = parse_options.parse(encoded)?;
         if url.scheme() != base_url.scheme() || url.has_host() || !url.username().is_empty() {
-            return Err(DecodeError::Parse(anyhow!("invalid encoded input")));
+            bail!("invalid encoded input");
         }
         let fragment = url.fragment().unwrap_or_default();
         debug_assert_eq!(fragment.trim(), fragment);
-        let label = percent_decode_utf8(fragment.as_bytes())?;
+        let label = percent_decode_str(fragment).decode_utf8()?;
         if !label::is_valid(&label) {
-            return Err(DecodeError::Parse(anyhow!("invalid label '{label}'")));
+            bail!("invalid label '{label}'");
         }
         // The leading slash in the path from the dummy base URL needs to be skipped.
         // The path is empty if the URL parser recognized an empty authority,
@@ -369,44 +355,39 @@ where
         let path = url.path();
         debug_assert_eq!(path.trim(), path);
         let Some(facet_encoded) = path.strip_prefix('/') else {
-            return Err(DecodeError::Parse(anyhow!("invalid encoded input")));
+            bail!("invalid encoded input");
         };
-        let facet = percent_decode_utf8(facet_encoded.as_bytes())?;
+        let facet = percent_decode_str(facet_encoded).decode_utf8()?;
         if !facet::is_valid(&facet) {
-            return Err(DecodeError::Parse(anyhow!("invalid facet '{facet}'")));
+            bail!("invalid facet '{facet}'");
         }
         if facet::has_invalid_date_like_suffix(&facet) {
-            return Err(DecodeError::Parse(anyhow!(
-                "facet with invalid date-like suffix '{facet}'"
-            )));
+            bail!("facet with invalid date-like suffix '{facet}'");
         }
         let mut props = vec![];
         let query = url.query().unwrap_or_default();
         debug_assert_eq!(query.trim(), query);
         if !query.is_empty() {
-            let query_encoded = query.as_bytes();
-            for name_value_encoded in query_encoded.split(|b| *b == b'&') {
-                let mut name_value_encoded_split = name_value_encoded.split(|b| *b == b'=');
+            for name_value_encoded in query.split('&') {
+                let (name_encoded, value_encoded) = name_value_encoded
+                    .split_once('=')
+                    .unwrap_or((name_value_encoded, ""));
                 // Empty properties, e.g. caused by consecutive `&` separators,
                 // and properties with an empty name like `=value` are rejected.
-                let name_encoded = name_value_encoded_split.next().unwrap_or_default();
                 if name_encoded.is_empty() {
-                    return Err(DecodeError::Parse(anyhow!("missing property name")));
+                    bail!("missing property name");
                 }
-                let value_encoded = name_value_encoded_split.next().unwrap_or_default();
-                if name_value_encoded_split.next().is_some() {
-                    return Err(DecodeError::Parse(anyhow!(
+                if value_encoded.contains('=') {
+                    bail!(
                         "malformed name=value property '{name_value}'",
-                        name_value = percent_decode(name_value_encoded).decode_utf8_lossy()
-                    )));
+                        name_value = percent_decode_str(name_value_encoded).decode_utf8_lossy()
+                    );
                 }
-                let name = percent_decode_utf8(name_encoded)?;
+                let name = percent_decode_str(name_encoded).decode_utf8()?;
                 if !props::is_name_valid(&name) {
-                    return Err(DecodeError::Parse(anyhow!(
-                        "invalid property name '{name}'"
-                    )));
+                    bail!("invalid property name '{name}'");
                 }
-                let value = percent_decode_utf8(value_encoded)?;
+                let value = percent_decode_str(value_encoded).decode_utf8()?;
                 let prop = Property {
                     name: N::from_cow_str(name),
                     value: V::from_cow_str(value),
@@ -414,15 +395,11 @@ where
                 props.push(prop);
             }
         }
-        let tag = Self {
+        Ok(Self {
             label: L::from_cow_str(label),
             facet: F::from_cow_str(facet),
             props,
-        };
-        if !tag.is_valid() {
-            return Err(DecodeError::InvalidTag);
-        }
-        Ok(tag)
+        })
     }
 }
 
@@ -466,30 +443,26 @@ where
     pub fn decode_str(encoded: &str) -> Self {
         let mut undecoded_prefix = encoded;
         let mut tags = vec![];
-        while !undecoded_prefix.is_empty() {
+        loop {
             // Skip trailing whitespace, but stop at the first newline character.
             let remainder =
                 undecoded_prefix.trim_end_matches(|c: char| c != '\n' && c.is_whitespace());
             if remainder.is_empty() || remainder.ends_with('\n') {
                 break;
             }
-            let (next_remainder, next_token) =
-                if let Some((i, ws)) = remainder.rmatch_indices(char::is_whitespace).next() {
-                    // Next token might be preceded by whitespace. The whitespace
-                    // character might be encoded with multiple bytes, e.g. U+00A0.
-                    remainder.split_at(i + ws.len())
-                } else {
-                    // First token without leading whitespace
-                    ("", remainder)
-                };
+            // Split after the last whitespace character, if any.
+            let (next_remainder, next_token) = remainder.split_at(
+                remainder
+                    .trim_end_matches(|c: char| !c.is_whitespace())
+                    .len(),
+            );
             debug_assert_ne!(next_token, "");
             debug_assert_eq!(next_token.trim(), next_token);
-            if let Ok(tag) = Tag::decode_str(next_token) {
-                tags.push(tag);
-                undecoded_prefix = next_remainder;
-            } else {
+            let Ok(tag) = Tag::decode_str(next_token) else {
                 break;
-            }
+            };
+            tags.push(tag);
+            undecoded_prefix = next_remainder;
         }
         tags.reverse();
         if undecoded_prefix.trim().is_empty() {
@@ -536,7 +509,7 @@ where
     /// This is the case if the undecoded prefix is not empty and does not end
     /// with a whitespace.
     fn needs_separator_after_prefix(undecoded_prefix: &str) -> bool {
-        !undecoded_prefix.is_empty() && undecoded_prefix.trim_end() == undecoded_prefix
+        !undecoded_prefix.is_empty() && !undecoded_prefix.ends_with(char::is_whitespace)
     }
 
     /// Encode tags separated by whitespace.
