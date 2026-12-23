@@ -131,3 +131,33 @@ fn facets_with_whitespace_before_date_like_suffix_are_invalid() {
         assert!(super::is_valid(facet), "{facet}");
     }
 }
+
+#[test]
+fn from_prefix_with_date_suffix() {
+    for (date, expected) in [
+        (Date::constant(2022, 6, 25), "a@20220625"),
+        (Date::constant(0, 1, 1), "a@00000101"),
+        (Date::constant(9999, 12, 31), "a@99991231"),
+    ] {
+        let facet = String::from_prefix_with_date_suffix("a", date).unwrap();
+        assert_eq!(expected, facet);
+        assert_eq!(
+            Some(("a", Some(date))),
+            facet.try_split_into_prefix_and_parse_date_suffix()
+        );
+    }
+}
+
+#[test]
+fn from_prefix_with_date_suffix_should_reject_negative_years() {
+    for date in [
+        Date::constant(-1, 12, 31),
+        Date::constant(-5, 1, 2),
+        Date::MIN,
+    ] {
+        assert!(
+            String::from_prefix_with_date_suffix("a", date).is_err(),
+            "{date}"
+        );
+    }
+}

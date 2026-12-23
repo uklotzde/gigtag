@@ -110,7 +110,8 @@ pub trait Facet: StringTyped + Default + PartialEq + Ord {
     ///
     /// # Errors
     ///
-    /// Returns an error if formatting of the given `date` fails.
+    /// Returns an error if the year of the given `date` is negative, because it
+    /// could not be encoded as `yyyy`, or if formatting of the `date` fails.
     fn from_prefix_with_date_suffix(prefix: &str, date: Date) -> Result<Self, jiff::Error> {
         Self::from_prefix_args_with_date_suffix(format_args!("{prefix}"), date)
     }
@@ -122,12 +123,18 @@ pub trait Facet: StringTyped + Default + PartialEq + Ord {
     ///
     /// # Errors
     ///
-    /// Returns an error if formatting of the given `date` fails.
+    /// Returns an error if the year of the given `date` is negative, because it
+    /// could not be encoded as `yyyy`, or if formatting of the `date` fails.
     fn from_prefix_args_with_date_suffix(
         prefix_args: fmt::Arguments<'_>,
         date: Date,
     ) -> Result<Self, jiff::Error> {
         let suffix = strtime::format(DATE_LIKE_SUFFIX_FORMAT, date)?;
+        if !is_date_like_suffix(&suffix) {
+            return Err(jiff::Error::from_args(format_args!(
+                "date {date} cannot be encoded as a date-like suffix"
+            )));
+        }
         Ok(Self::from_format_args(format_args!(
             "{prefix_args}{suffix}"
         )))
