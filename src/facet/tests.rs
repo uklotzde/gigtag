@@ -8,47 +8,34 @@ use crate::{Facet as _, StringTyped};
 #[test]
 fn try_split_into_prefix_and_date_like_suffix_should_accept_and_preserve_invalid_whitespace() {
     let date = Date::constant(2022, 6, 25);
-    let facet = String::from_str_slice("@20220625");
-    assert_eq!(
-        ("", Some(date)),
-        facet.try_split_into_prefix_and_parse_date_suffix().unwrap()
-    );
-    let facet = String::from_str_slice("a \tb c\n @20220625");
-    assert_eq!(
-        ("a \tb c\n ", Some(date)),
-        facet.try_split_into_prefix_and_parse_date_suffix().unwrap()
-    );
+    for (facet, prefix) in [("@20220625", ""), ("a \tb c\n @20220625", "a \tb c\n ")] {
+        assert_eq!(
+            Some((prefix, Some(date))),
+            String::from_str_slice(facet).try_split_into_prefix_and_parse_date_suffix(),
+            "{facet}"
+        );
+    }
 }
 
 #[test]
 fn try_split_into_prefix_and_date_like_suffix_should_accept_invalid_dates() {
-    let facet = String::from_str_slice("@00000000");
-    assert_eq!(
-        ("", "@00000000"),
-        facet.try_split_into_prefix_and_date_like_suffix().unwrap()
-    );
-    assert_eq!(
-        ("", None),
-        facet.try_split_into_prefix_and_parse_date_suffix().unwrap()
-    );
-    let facet = String::from_str_slice("abc@99999999");
-    assert_eq!(
-        ("abc", "@99999999"),
-        facet.try_split_into_prefix_and_date_like_suffix().unwrap()
-    );
-    assert_eq!(
-        ("abc", None),
-        facet.try_split_into_prefix_and_parse_date_suffix().unwrap()
-    );
-    let facet = String::from_str_slice("abc @19700230");
-    assert_eq!(
-        ("abc ", "@19700230"),
-        facet.try_split_into_prefix_and_date_like_suffix().unwrap()
-    );
-    assert_eq!(
-        ("abc ", None),
-        facet.try_split_into_prefix_and_parse_date_suffix().unwrap()
-    );
+    for (facet, prefix, suffix) in [
+        ("@00000000", "", "@00000000"),
+        ("abc@99999999", "abc", "@99999999"),
+        ("abc @19700230", "abc ", "@19700230"),
+    ] {
+        let facet = String::from_str_slice(facet);
+        assert_eq!(
+            Some((prefix, suffix)),
+            facet.try_split_into_prefix_and_date_like_suffix(),
+            "{facet}"
+        );
+        assert_eq!(
+            Some((prefix, None)),
+            facet.try_split_into_prefix_and_parse_date_suffix(),
+            "{facet}"
+        );
+    }
 }
 
 #[test]

@@ -102,7 +102,7 @@ pub fn has_invalid_date_like_suffix(facet: &str) -> bool {
 }
 
 /// Common trait for facets
-pub trait Facet: StringTyped + Default + PartialEq + Ord {
+pub trait Facet: StringTyped + Default + Ord {
     /// Concatenate a prefix and [`Date`] suffix to a facet.
     ///
     /// The prefix string must not end with trailing whitespace,
@@ -171,7 +171,7 @@ pub trait Facet: StringTyped + Default + PartialEq + Ord {
     }
 }
 
-impl<T> Facet for T where T: StringTyped + Default + PartialEq + Ord {}
+impl<T> Facet for T where T: StringTyped + Default + Ord {}
 
 #[cfg(test)]
 mod tests;

@@ -124,7 +124,6 @@ where
     /// Check for a non-empty label.
     #[must_use]
     pub fn has_label(&self) -> bool {
-        debug_assert!(self.label.is_valid());
         !self.label.is_empty()
     }
 
@@ -138,7 +137,6 @@ where
     /// Check for a non-empty facet.
     #[must_use]
     pub fn has_facet(&self) -> bool {
-        debug_assert!(self.facet.is_valid());
         !self.facet.is_empty()
     }
 
@@ -289,6 +287,31 @@ fn starts_with_scheme(encoded: &str) -> bool {
     })
 }
 
+/// Parse and validate a single, encoded `name=value` property.
+fn parse_prop<N: Name, V: Value>(encoded: &str) -> anyhow::Result<Property<N, V>> {
+    let (name_encoded, value_encoded) = encoded.split_once('=').unwrap_or((encoded, ""));
+    // Empty properties, e.g. caused by consecutive `&` separators,
+    // and properties with an empty name like `=value` are rejected.
+    if name_encoded.is_empty() {
+        bail!("missing property name");
+    }
+    if value_encoded.contains('=') {
+        bail!(
+            "malformed name=value property '{name_value}'",
+            name_value = percent_decode_str(encoded).decode_utf8_lossy()
+        );
+    }
+    let name = percent_decode_str(name_encoded).decode_utf8()?;
+    if !props::is_name_valid(&name) {
+        bail!("invalid property name '{name}'");
+    }
+    let value = percent_decode_str(value_encoded).decode_utf8()?;
+    Ok(Property {
+        name: N::from_cow_str(name),
+        value: V::from_cow_str(value),
+    })
+}
+
 impl<F, L, N, V> Tag<F, L, N, V>
 where
     F: Facet,
@@ -351,35 +374,14 @@ where
         if !facet::is_valid(&facet) {
             bail!("invalid facet '{facet}'");
         }
-        let mut props = vec![];
-        if !query.is_empty() {
-            for name_value_encoded in query.split('&') {
-                let (name_encoded, value_encoded) = name_value_encoded
-                    .split_once('=')
-                    .unwrap_or((name_value_encoded, ""));
-                // Empty properties, e.g. caused by consecutive `&` separators,
-                // and properties with an empty name like `=value` are rejected.
-                if name_encoded.is_empty() {
-                    bail!("missing property name");
-                }
-                if value_encoded.contains('=') {
-                    bail!(
-                        "malformed name=value property '{name_value}'",
-                        name_value = percent_decode_str(name_value_encoded).decode_utf8_lossy()
-                    );
-                }
-                let name = percent_decode_str(name_encoded).decode_utf8()?;
-                if !props::is_name_valid(&name) {
-                    bail!("invalid property name '{name}'");
-                }
-                let value = percent_decode_str(value_encoded).decode_utf8()?;
-                let prop = Property {
-                    name: N::from_cow_str(name),
-                    value: V::from_cow_str(value),
-                };
-                props.push(prop);
-            }
-        }
+        let props = if query.is_empty() {
+            vec![]
+        } else {
+            query
+                .split('&')
+                .map(parse_prop)
+                .collect::<anyhow::Result<_>>()?
+        };
         Ok(Self {
             label: L::from_cow_str(label),
             facet: F::from_cow_str(facet),
@@ -404,13 +406,6 @@ where
     }
 }
 
-/// A decoded tag and the token it has been decoded from
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct OriginalToken<F, L, N, V> {
-    tag: Tag<F, L, N, V>,
-    token: String,
-}
-
 /// Tags decoded from a text field
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedTags<F, L, N, V> {
@@ -420,10 +415,10 @@ pub struct DecodedTags<F, L, N, V> {
     /// The remaining, undecoded prefix.
     pub undecoded_prefix: String,
 
-    /// All decoded tags with their original tokens.
+    /// The original tokens of all decoded tags.
     ///
     /// Empty if encoding the decoded tags reproduces all original tokens.
-    original_tokens: Vec<OriginalToken<F, L, N, V>>,
+    original_tokens: Vec<String>,
 }
 
 const JOIN_ENCODED_TOKENS_CHAR: char = ' ';
@@ -489,17 +484,7 @@ where
         {
             vec![]
         } else {
-            // Decode the tokens again, because the components might not
-            // implement `Clone`.
-            tokens
-                .into_iter()
-                .filter_map(|token| {
-                    Some(OriginalToken {
-                        tag: Tag::decode_str(token).ok()?,
-                        token: token.to_owned(),
-                    })
-                })
-                .collect()
+            tokens.into_iter().map(ToOwned::to_owned).collect()
         };
         Self {
             tags,
@@ -523,7 +508,7 @@ where
     pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
         write.write_str(&self.undecoded_prefix)?;
         let append_separator = Self::needs_separator_after_prefix(&self.undecoded_prefix);
-        Self::encode_tags_into(append_separator, &self.tags, &self.original_tokens, write)
+        self.encode_tags_into(append_separator, write)
     }
 
     /// Re-encode the contents.
@@ -531,15 +516,10 @@ where
     /// Same as [`Self::encode_into()`], but reuses the buffer of
     /// the `undecoded_prefix` for the result.
     #[must_use]
-    pub fn reencode(self) -> String {
-        let mut reencoded = self.undecoded_prefix;
+    pub fn reencode(mut self) -> String {
+        let mut reencoded = std::mem::take(&mut self.undecoded_prefix);
         let append_separator = Self::needs_separator_after_prefix(&reencoded);
-        let result = Self::encode_tags_into(
-            append_separator,
-            &self.tags,
-            &self.original_tokens,
-            &mut reencoded,
-        );
+        let result = self.encode_tags_into(append_separator, &mut reencoded);
         // Writing into a `String` never fails.
         debug_assert!(result.is_ok());
         reencoded
@@ -557,23 +537,28 @@ where
     ///
     /// If `append_separator` is `true` a separator is written before the first tag.
     fn encode_tags_into<W: fmt::Write>(
+        &self,
         mut append_separator: bool,
-        tags: &[Tag<F, L, N, V>],
-        original_tokens: &[OriginalToken<F, L, N, V>],
         write: &mut W,
     ) -> fmt::Result {
+        // Decode the original tokens again to find those of unmodified tags.
         // Equal tags might have different tokens. Each token is used only once
         // to preserve all of them.
-        let mut unused_tokens = original_tokens.iter().collect::<Vec<_>>();
-        for tag in tags {
+        let mut unused_tokens = self
+            .original_tokens
+            .iter()
+            .filter_map(|token| Some((Tag::decode_str(token).ok()?, token)))
+            .collect::<Vec<_>>();
+        for tag in &self.tags {
             if append_separator {
                 write.write_char(JOIN_ENCODED_TOKENS_CHAR)?;
             }
             if let Some(index) = unused_tokens
                 .iter()
-                .position(|original| original.tag == *tag)
+                .position(|(original_tag, _)| original_tag == tag)
             {
-                write.write_str(&unused_tokens.remove(index).token)?;
+                let (_, token) = unused_tokens.remove(index);
+                write.write_str(token)?;
             } else {
                 tag.encode_into(write)?;
             }

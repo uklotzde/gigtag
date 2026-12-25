@@ -82,45 +82,50 @@ fn assert_encode_decode(
     (facet, encoded_facet): (&String, &str),
     (props, encoded_props): (&Vec<Property<String, String>>, &str),
 ) {
-    let tag = Tag {
-        label: label.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        label: label.clone(),
-        facet: facet.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("{encoded_facet}#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        label: label.clone(),
-        props: props.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("?{encoded_props}#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        facet: facet.clone(),
-        props: props.clone(),
-        ..Default::default()
-    };
-    let encoded = format!("{encoded_facet}?{encoded_props}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
-    let tag = Tag {
-        label: label.clone(),
-        facet: facet.clone(),
-        props: props.clone(),
-    };
-    let encoded = format!("{encoded_facet}?{encoded_props}#{encoded_label}");
-    assert_eq!(encoded, tag.encode());
-    assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
+    for (tag, encoded) in [
+        (
+            Tag {
+                label: label.clone(),
+                ..Default::default()
+            },
+            format!("#{encoded_label}"),
+        ),
+        (
+            Tag {
+                label: label.clone(),
+                facet: facet.clone(),
+                ..Default::default()
+            },
+            format!("{encoded_facet}#{encoded_label}"),
+        ),
+        (
+            Tag {
+                label: label.clone(),
+                props: props.clone(),
+                ..Default::default()
+            },
+            format!("?{encoded_props}#{encoded_label}"),
+        ),
+        (
+            Tag {
+                facet: facet.clone(),
+                props: props.clone(),
+                ..Default::default()
+            },
+            format!("{encoded_facet}?{encoded_props}"),
+        ),
+        (
+            Tag {
+                label: label.clone(),
+                facet: facet.clone(),
+                props: props.clone(),
+            },
+            format!("{encoded_facet}?{encoded_props}#{encoded_label}"),
+        ),
+    ] {
+        assert_eq!(encoded, tag.encode());
+        assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
+    }
 }
 
 #[test]
@@ -248,29 +253,18 @@ fn parse_from_str_allows_leading_or_trailing_whitespace() {
 
 #[test]
 fn tags_with_date_facets() {
-    let facet_with_date_only = String::from_str_slice("@20220625");
-    let tag = Tag {
-        facet: facet_with_date_only,
-        ..Default::default()
-    };
-    assert!(tag.is_valid());
-    assert!(tag.facet().has_date_like_suffix());
-
-    let facet_with_text_and_date = String::from_str_slice("text@20220625");
-    let tag = Tag {
-        facet: facet_with_text_and_date,
-        ..tag
-    };
-    assert!(tag.is_valid());
-    assert!(tag.facet().has_date_like_suffix());
-
-    let facet_without_date_suffix = String::from_str_slice("20220625");
-    let tag = Tag {
-        facet: facet_without_date_suffix,
-        ..tag
-    };
-    assert!(!tag.is_valid());
-    assert!(!tag.facet().has_date_like_suffix());
+    for (facet, is_date_like) in [
+        ("@20220625", true),
+        ("text@20220625", true),
+        ("20220625", false),
+    ] {
+        let tag = Tag {
+            facet: facet.into(),
+            ..Default::default()
+        };
+        assert_eq!(is_date_like, tag.is_valid(), "{facet}");
+        assert_eq!(is_date_like, tag.facet().has_date_like_suffix(), "{facet}");
+    }
 }
 
 #[test]
@@ -278,9 +272,7 @@ fn reencode() {
     fn reencode(encoded: &str) {
         let decoded = Tag::decode_str(encoded).unwrap();
         assert!(decoded.is_valid());
-        let mut reencoded = String::new();
-        decoded.encode_into(&mut reencoded).unwrap();
-        assert_eq!(encoded, reencoded);
+        assert_eq!(encoded, decoded.encode());
     }
     reencode("#My%20Label");
     reencode("?name=val#My%20Label");

@@ -21,7 +21,7 @@ pub fn is_empty(label: &str) -> bool {
 }
 
 /// Common trait for labels.
-pub trait Label: StringTyped + Default + PartialEq + Ord {
+pub trait Label: StringTyped + Default + Ord {
     /// [`is_valid()`]
     #[must_use]
     fn is_valid(&self) -> bool {
@@ -35,4 +35,4 @@ pub trait Label: StringTyped + Default + PartialEq + Ord {
     }
 }
 
-impl<T> Label for T where T: StringTyped + Default + PartialEq + Ord {}
+impl<T> Label for T where T: StringTyped + Default + Ord {}
