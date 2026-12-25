@@ -411,6 +411,35 @@ fn reencode_modified_tags_with_original_tokens() {
 }
 
 #[test]
+fn encode_should_skip_invalid_tags() {
+    // Leading whitespace in label
+    let invalid_label = Tag {
+        label: " B".into(),
+        ..Default::default()
+    };
+    // Neither a label, nor props, nor a date-like suffix
+    let only_facet = Tag {
+        facet: "facet".into(),
+        ..Default::default()
+    };
+    for invalid_tag in [invalid_label, only_facet, Tag::default()] {
+        assert!(!invalid_tag.is_valid());
+        for (index, expected) in [(0, "text #ä #C"), (1, "text #A #C"), (2, "text #A #ä")] {
+            let mut decoded = DecodedTags::decode_str("text #A #ä #C");
+            decoded.tags[index] = invalid_tag.clone();
+            let mut encoded = String::new();
+            decoded.encode_into(&mut encoded).unwrap();
+            assert_eq!(expected, encoded);
+            assert_eq!(expected, decoded.reencode());
+            assert_eq!(2, DecodedTags::decode_str(&encoded).tags.len());
+        }
+        // No separator is added if all tags are skipped
+        let decoded = DecodedTags::new(vec![invalid_tag], "text".into());
+        assert_eq!("text", decoded.reencode());
+    }
+}
+
+#[test]
 fn reorder_and_dedup1() {
     let mut decoded = DecodedTags::decode_str(
         " Arbitrary comments with\twhitespace  before the first\n valid gig tag\t #b \

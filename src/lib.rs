@@ -506,6 +506,10 @@ where
     /// Decoded tags that have not been modified are written with their
     /// original token. All other tags are encoded with [`Tag::encode_into()`].
     ///
+    /// Invalid tags are skipped, because they cannot be decoded again and would
+    /// also prevent decoding of all preceding tags. Use [`Tag::is_valid()`] to
+    /// check tags after modifying them.
+    ///
     /// # Errors
     ///
     /// Returns an [`fmt::Error`] if writing into the buffer fails.
@@ -518,7 +522,7 @@ where
     /// Re-encode the contents.
     ///
     /// Same as [`Self::encode_into()`], but reuses the buffer of
-    /// the `undecoded_prefix` for the result.
+    /// the `undecoded_prefix` for the result. Invalid tags are skipped.
     #[must_use]
     pub fn reencode(mut self) -> String {
         let mut reencoded = std::mem::take(&mut self.undecoded_prefix);
@@ -537,7 +541,7 @@ where
         !undecoded_prefix.is_empty() && !undecoded_prefix.ends_with(char::is_whitespace)
     }
 
-    /// Encode tags separated by whitespace.
+    /// Encode all valid tags separated by whitespace.
     ///
     /// If `append_separator` is `true` a separator is written before the first tag.
     fn encode_tags_into<W: fmt::Write>(
@@ -553,7 +557,7 @@ where
             .iter()
             .filter_map(|token| Some((Tag::decode_str(token).ok()?, token)))
             .collect::<Vec<_>>();
-        for tag in &self.tags {
+        for tag in self.tags.iter().filter(|tag| tag.is_valid()) {
             if append_separator {
                 write.write_char(JOIN_ENCODED_TOKENS_CHAR)?;
             }
