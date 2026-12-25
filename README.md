@@ -77,10 +77,10 @@ The digits encode a calendar date in the format `yyyyMMdd` (ISO 8601), without a
 
 The following regular expressions can be used:
 
-| Regular expression         | Matches                                                 |
-| -------------------------- | ------------------------------------------------------- |
-| `(^&vert;[^\s])@[0-9]{8}$` | Date-like facets                                        |
-| `[\s]+@[0-9]{8}$`          | Invalid facets with a date-like suffix after whitespace |
+| Regular expression     | Matches                                                 |
+| ---------------------- | ------------------------------------------------------- |
+| `(^\|[^\s])@[0-9]{8}$` | Date-like facets                                        |
+| `[\s]+@[0-9]{8}$`      | Invalid facets with a date-like suffix after whitespace |
 
 Use `[0-9]` instead of `\d`, which also matches non-ASCII digits in some regex engines.
 
