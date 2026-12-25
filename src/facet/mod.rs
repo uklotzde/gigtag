@@ -32,8 +32,7 @@ fn has_dot_segment(facet: &str) -> bool {
 
 /// Check if the given facet is empty.
 #[must_use]
-pub fn is_empty(facet: &str) -> bool {
-    debug_assert!(is_valid(facet));
+pub const fn is_empty(facet: &str) -> bool {
     facet.is_empty()
 }
 

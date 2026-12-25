@@ -15,8 +15,7 @@ pub fn is_valid(label: &str) -> bool {
 
 /// Check if the given label is empty.
 #[must_use]
-pub fn is_empty(label: &str) -> bool {
-    debug_assert!(is_valid(label));
+pub const fn is_empty(label: &str) -> bool {
     label.is_empty()
 }
 

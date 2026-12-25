@@ -149,8 +149,8 @@ where
 
     /// Check for non-empty properties.
     #[must_use]
-    pub fn has_props(&self) -> bool {
-        !self.props().is_empty()
+    pub const fn has_props(&self) -> bool {
+        !self.props.is_empty()
     }
 
     /// Return the properties.
@@ -165,13 +165,11 @@ where
     /// Valid tags could be encoded and decoded again without loss.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        // The components must be checked before invoking any of the
-        // accessors, which only debug-assert their validity.
         self.label.is_valid()
             && self.facet.is_valid()
             && self.props.iter().all(Property::is_valid)
             && (self.has_label()
-                || (self.has_facet() && (self.has_props() || self.facet().has_date_like_suffix())))
+                || (self.has_facet() && (self.has_props() || self.facet.has_date_like_suffix())))
     }
 }
 
@@ -467,7 +465,15 @@ where
             // Skip trailing whitespace, but stop at the first newline character.
             let remainder =
                 undecoded_prefix.trim_end_matches(|c: char| c != '\n' && c.is_whitespace());
-            if remainder.is_empty() || remainder.ends_with('\n') {
+            if remainder.is_empty() {
+                // Discard any preceding whitespace if all tokens have been decoded as tags.
+                // Newlines and text without any tags are preserved.
+                if !tags.is_empty() {
+                    undecoded_prefix = "";
+                }
+                break;
+            }
+            if remainder.ends_with('\n') {
                 break;
             }
             // Split after the last whitespace character, if any.
@@ -487,19 +493,12 @@ where
         }
         tags.reverse();
         tokens.reverse();
-        if !tags.is_empty()
-            && !undecoded_prefix.contains('\n')
-            && undecoded_prefix.trim().is_empty()
-        {
-            // Discard any preceding whitespace if all tokens have been decoded as tags.
-            // Newlines and text without any tags are preserved.
-            undecoded_prefix = "";
-        }
-        let original_tokens = if tags
-            .iter()
-            .zip(&tokens)
-            .all(|(tag, token)| tag.encode() == *token)
-        {
+        // Reuse a single buffer for encoding all tags.
+        let mut reencoded = String::new();
+        let original_tokens = if tags.iter().zip(&tokens).all(|(tag, token)| {
+            reencoded.clear();
+            tag.encode_into(&mut reencoded).is_ok() && reencoded == *token
+        }) {
             vec![]
         } else {
             tokens.into_iter().map(ToOwned::to_owned).collect()
@@ -528,58 +527,32 @@ where
     ///
     /// Returns [`EncodeError::Write`] if writing into the buffer fails.
     pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> Result<(), EncodeError> {
-        self.check_tags()?;
-        write
-            .write_str(&self.undecoded_prefix)
-            .map_err(EncodeError::Write)?;
-        let append_separator = Self::needs_separator_after_prefix(&self.undecoded_prefix);
-        self.encode_tags_into(append_separator, write)
-            .map_err(EncodeError::Write)
+        if let Some(index) = self.tags.iter().position(|tag| !tag.is_valid()) {
+            return Err(EncodeError::InvalidTag { index });
+        }
+        self.write_into(write).map_err(EncodeError::Write)
     }
 
     /// Re-encode the contents.
     ///
-    /// Same as [`Self::encode_into()`], but reuses the buffer of
-    /// the `undecoded_prefix` for the result.
+    /// Same as [`Self::encode_into()`], but returns the result as a string.
     ///
     /// # Errors
     ///
     /// Returns [`EncodeError::InvalidTag`] if any of the tags is invalid.
-    pub fn reencode(mut self) -> Result<String, EncodeError> {
-        self.check_tags()?;
-        let mut reencoded = std::mem::take(&mut self.undecoded_prefix);
-        let append_separator = Self::needs_separator_after_prefix(&reencoded);
-        self.encode_tags_into(append_separator, &mut reencoded)
-            .map_err(EncodeError::Write)?;
+    pub fn reencode(self) -> Result<String, EncodeError> {
+        let mut reencoded = String::new();
+        self.encode_into(&mut reencoded)?;
         Ok(reencoded)
     }
 
-    /// Check that all tags are valid.
-    fn check_tags(&self) -> Result<(), EncodeError> {
-        match self.tags.iter().position(|tag| !tag.is_valid()) {
-            Some(index) => Err(EncodeError::InvalidTag { index }),
-            None => Ok(()),
-        }
-    }
-
-    /// Check if a separator is needed between the undecoded prefix and the first tag.
-    ///
-    /// This is the case if the undecoded prefix is not empty and does not end
-    /// with a whitespace.
-    fn needs_separator_after_prefix(undecoded_prefix: &str) -> bool {
-        !undecoded_prefix.is_empty() && !undecoded_prefix.ends_with(char::is_whitespace)
-    }
-
-    /// Encode tags separated by whitespace.
+    /// Write the undecoded prefix and all tags, separated by whitespace.
     ///
     /// All tags must be valid.
-    ///
-    /// If `append_separator` is `true` a separator is written before the first tag.
-    fn encode_tags_into<W: fmt::Write>(
-        &self,
-        mut append_separator: bool,
-        write: &mut W,
-    ) -> fmt::Result {
+    fn write_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
+        write.write_str(&self.undecoded_prefix)?;
+        let mut append_separator = !self.undecoded_prefix.is_empty()
+            && !self.undecoded_prefix.ends_with(char::is_whitespace);
         // Decode the original tokens again to find those of unmodified tags.
         // Equal tags might have different tokens. Each token is used only once
         // to preserve all of them.
@@ -619,17 +592,19 @@ where
     ///
     /// Tags with a date-like facet are sorted in descending order by their
     /// date-like suffix, i.e. newer dates are sorted before older dates.
+    ///
+    /// Invalid tags are permitted and sorted by the same rules.
     pub fn reorder_and_dedup(&mut self) {
         fn props_key<N: Name, V: Value>(
             props: &[Property<N, V>],
         ) -> impl Iterator<Item = (&str, &str)> {
             props
                 .iter()
-                .map(|prop| (prop.name().as_str(), prop.value().as_str()))
+                .map(|prop| (prop.name.as_str(), prop.value.as_str()))
         }
         self.tags.sort_by(|lhs, rhs| {
-            let lhs_date_like_suffix = facet::date_like_suffix(lhs.facet().as_str());
-            let rhs_date_like_suffix = facet::date_like_suffix(rhs.facet().as_str());
+            let lhs_date_like_suffix = facet::date_like_suffix(lhs.facet.as_str());
+            let rhs_date_like_suffix = facet::date_like_suffix(rhs.facet.as_str());
             // Tags with a date-like facet after all other tags (`None` < `Some`),
             // in descending order by decimal digits encoded as ASCII chars
             lhs_date_like_suffix
@@ -637,13 +612,13 @@ where
                 .cmp(&rhs_date_like_suffix.map(Reverse))
                 // Tags without a facet before tags with a facet
                 .then_with(|| lhs.has_facet().cmp(&rhs.has_facet()))
-                .then_with(|| lhs.facet().cmp(rhs.facet()))
+                .then_with(|| lhs.facet.cmp(&rhs.facet))
                 // Tags with a label before tags without a label
                 .then_with(|| rhs.has_label().cmp(&lhs.has_label()))
-                .then_with(|| lhs.label().cmp(rhs.label()))
+                .then_with(|| lhs.label.cmp(&rhs.label))
                 // Tags with equal facets and labels by their properties
                 // to ensure that all duplicates become adjacent
-                .then_with(|| props_key(lhs.props()).cmp(props_key(rhs.props())))
+                .then_with(|| props_key(&lhs.props).cmp(props_key(&rhs.props)))
         });
         self.tags.dedup();
     }

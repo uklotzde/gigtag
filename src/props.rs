@@ -15,8 +15,7 @@ pub fn is_name_valid(name: &str) -> bool {
 
 /// Check if the given name is empty.
 #[must_use]
-pub fn is_name_empty(name: &str) -> bool {
-    debug_assert!(is_name_valid(name));
+pub const fn is_name_empty(name: &str) -> bool {
     name.is_empty()
 }
 
@@ -80,8 +79,6 @@ where
     /// The name must be valid and must not be empty.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        // The name must be checked before invoking has_name(),
-        // which only debug-asserts its validity.
         self.name.is_valid() && self.has_name()
     }
 }
