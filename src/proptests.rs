@@ -132,6 +132,14 @@ proptest! {
             input.split_whitespace().eq(reencoded.split_whitespace()),
             "{input:?} -> {reencoded:?}"
         );
+        // Newlines must be preserved
+        prop_assert_eq!(
+            input.rfind('\n').map(|index| &input[..=index]),
+            reencoded.rfind('\n').map(|index| &reencoded[..=index])
+        );
+        if decoded.tags.is_empty() {
+            prop_assert_eq!(&input, &reencoded);
+        }
         let mut redecoded = DecodedTags::decode_str(&reencoded);
         prop_assert_eq!(&decoded, &redecoded, "{:?} -> {:?}", input, reencoded);
         decoded.reorder_and_dedup();

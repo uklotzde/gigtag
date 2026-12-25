@@ -185,9 +185,12 @@ space. A space is also inserted after the prefix if it does not end with whitesp
 Decoded tags that have not been modified are written with their original token, even if encoding the
 tag would result in a different token, e.g. `#Ä` instead of `#%C3%84`.
 
-Only whitespace between and after the tags can change during such a round trip. Words at the end of
-the preceding text that happen to be valid tags are decoded as tags (false positives), but they are
-re-encoded unchanged.
+If the text before the first decoded tag consists only of whitespace without a newline character it
+is discarded, i.e. the undecoded prefix is empty. Text without any tags is always preserved as is.
+
+Only this leading whitespace and whitespace between and after the tags can change during such a
+round trip. Words at the end of the preceding text that happen to be valid tags are decoded as tags
+(false positives), but they are re-encoded unchanged.
 
 | Text                  | Undecoded prefix           | Tags       | Re-encoded            |
 | --------------------- | -------------------------- | ---------- | --------------------- |
@@ -195,6 +198,7 @@ re-encoded unchanged.
 | `Some comment\n#A #B` | `Some comment\n`           | `#A`, `#B` | `Some comment\n#A #B` |
 | `#A\n#B`              | `#A\n`                     | `#B`       | `#A\n#B`              |
 | `#A\t#B`              | (empty)                    | `#A`, `#B` | `#A #B`               |
+| `\n#A`                | `\n`                       | `#A`       | `\n#A`                |
 
 ## Storage
 

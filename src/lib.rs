@@ -473,8 +473,12 @@ where
         }
         tags.reverse();
         tokens.reverse();
-        if undecoded_prefix.trim().is_empty() {
-            // Discard any preceding whitespace if all tokens have been decoded as tags
+        if !tags.is_empty()
+            && !undecoded_prefix.contains('\n')
+            && undecoded_prefix.trim().is_empty()
+        {
+            // Discard any preceding whitespace if all tokens have been decoded as tags.
+            // Newlines and text without any tags are preserved.
             undecoded_prefix = "";
         }
         let original_tokens = if tags

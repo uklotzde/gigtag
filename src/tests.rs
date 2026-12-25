@@ -359,6 +359,47 @@ fn reencode_should_preserve_original_tokens() {
 }
 
 #[test]
+fn reencode_should_preserve_text_without_tags() {
+    for text in [
+        "",
+        " ",
+        "\t \u{a0}",
+        "\n",
+        "  \n",
+        "\n  ",
+        "no tags ",
+        "#A\n",
+    ] {
+        let decoded = DecodedTags::decode_str(text);
+        assert!(decoded.tags.is_empty(), "{text:?}");
+        assert_eq!(text, decoded.undecoded_prefix);
+        assert_eq!(text, decoded.reencode());
+    }
+}
+
+#[test]
+fn reencode_should_preserve_leading_newlines() {
+    for (text, undecoded_prefix) in [
+        ("\n#A", "\n"),
+        ("\n\n#A #B", "\n\n"),
+        ("\r\n#A", "\r\n"),
+        (" \n\t#A", " \n\t"),
+    ] {
+        let decoded = DecodedTags::decode_str(text);
+        assert!(!decoded.tags.is_empty(), "{text:?}");
+        assert_eq!(undecoded_prefix, decoded.undecoded_prefix);
+        assert_eq!(text, decoded.reencode());
+    }
+}
+
+#[test]
+fn decode_should_discard_leading_whitespace_without_newline() {
+    let decoded = DecodedTags::decode_str(" \t\u{a0}#A");
+    assert_eq!("", decoded.undecoded_prefix);
+    assert_eq!("#A", decoded.reencode());
+}
+
+#[test]
 fn reencode_modified_tags_with_original_tokens() {
     let mut decoded = DecodedTags::decode_str("text: #ö #ü #ä #ä");
     assert_eq!(4, decoded.tags.len());
