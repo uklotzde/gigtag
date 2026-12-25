@@ -12,7 +12,7 @@ keywords = ["music", "dj", "metadata", "tagging"]
 categories = ["parser-implementations"]
 edition = "2024"
 include = ["README.md", "LICENSES/", "src/"]
-rust-version = "1.100"
+rust-version = "1.101"
 
 [dependencies]
 anyhow = "1.0.105"
