@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: The gigtag authors
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::{Facet as _, Property, StringTyped};
+use crate::{EncodeError, Facet as _, Property, StringTyped};
 
 type Tag = super::Tag<String, String, String, String>;
 type DecodedTags = super::DecodedTags<String, String, String, String>;
@@ -313,7 +313,7 @@ fn decoding_should_skip_empty_components() {
 fn decode_and_reencode_single_tag_without_leading_or_trailing_whitespace() {
     let decoded_tags = DecodedTags::decode_str("#Tag1");
     assert_eq!(decoded_tags.undecoded_prefix, "");
-    let reencoded = decoded_tags.reencode();
+    let reencoded = decoded_tags.reencode().unwrap();
     assert_eq!("#Tag1", reencoded);
 }
 
@@ -321,7 +321,7 @@ fn decode_and_reencode_single_tag_without_leading_or_trailing_whitespace() {
 fn decode_and_reencode_tags_exhaustive() {
     let decoded = DecodedTags::decode_str("  #Tag1\t#Tag%202  wishlist@20220526#Someone \t");
     assert_eq!(decoded.undecoded_prefix, "");
-    let reencoded = decoded.reencode();
+    let reencoded = decoded.reencode().unwrap();
     assert_eq!("#Tag1 #Tag%202 wishlist@20220526#Someone", reencoded);
 }
 
@@ -332,7 +332,7 @@ fn decode_and_reencode_tags_partially() {
     let decoded = DecodedTags::decode_str(&encoded);
     assert_eq!(undecoded_prefix, decoded.undecoded_prefix);
     assert_eq!(3, decoded.tags.len());
-    let reencoded = decoded.reencode();
+    let reencoded = decoded.reencode().unwrap();
     assert_eq!(
         format!("{undecoded_prefix}#Tag1 #Tag%202 wishlist@20220526#Someone"),
         reencoded
@@ -354,7 +354,7 @@ fn reencode_should_preserve_original_tokens() {
         let mut encoded = String::new();
         decoded.encode_into(&mut encoded).unwrap();
         assert_eq!(text, encoded);
-        assert_eq!(text, decoded.reencode());
+        assert_eq!(text, decoded.reencode().unwrap());
     }
 }
 
@@ -373,7 +373,7 @@ fn reencode_should_preserve_text_without_tags() {
         let decoded = DecodedTags::decode_str(text);
         assert!(decoded.tags.is_empty(), "{text:?}");
         assert_eq!(text, decoded.undecoded_prefix);
-        assert_eq!(text, decoded.reencode());
+        assert_eq!(text, decoded.reencode().unwrap());
     }
 }
 
@@ -388,7 +388,7 @@ fn reencode_should_preserve_leading_newlines() {
         let decoded = DecodedTags::decode_str(text);
         assert!(!decoded.tags.is_empty(), "{text:?}");
         assert_eq!(undecoded_prefix, decoded.undecoded_prefix);
-        assert_eq!(text, decoded.reencode());
+        assert_eq!(text, decoded.reencode().unwrap());
     }
 }
 
@@ -396,7 +396,7 @@ fn reencode_should_preserve_leading_newlines() {
 fn decode_should_discard_leading_whitespace_without_newline() {
     let decoded = DecodedTags::decode_str(" \t\u{a0}#A");
     assert_eq!("", decoded.undecoded_prefix);
-    assert_eq!("#A", decoded.reencode());
+    assert_eq!("#A", decoded.reencode().unwrap());
 }
 
 #[test]
@@ -407,11 +407,14 @@ fn reencode_modified_tags_with_original_tokens() {
     decoded.tags.push("#new%20tag".parse().unwrap());
     decoded.reorder_and_dedup();
     // Only the modified tag is encoded anew
-    assert_eq!("text: #new%20tag #ä #%C3%A9 #ö", decoded.reencode());
+    assert_eq!(
+        "text: #new%20tag #ä #%C3%A9 #ö",
+        decoded.reencode().unwrap()
+    );
 }
 
 #[test]
-fn encode_should_skip_invalid_tags() {
+fn encode_should_fail_for_invalid_tags() {
     // Leading whitespace in label
     let invalid_label = Tag {
         label: " B".into(),
@@ -424,18 +427,49 @@ fn encode_should_skip_invalid_tags() {
     };
     for invalid_tag in [invalid_label, only_facet, Tag::default()] {
         assert!(!invalid_tag.is_valid());
-        for (index, expected) in [(0, "text #ä #C"), (1, "text #A #C"), (2, "text #A #ä")] {
+        for invalid_index in 0..3 {
             let mut decoded = DecodedTags::decode_str("text #A #ä #C");
-            decoded.tags[index] = invalid_tag.clone();
+            decoded.tags[invalid_index] = invalid_tag.clone();
             let mut encoded = String::new();
-            decoded.encode_into(&mut encoded).unwrap();
-            assert_eq!(expected, encoded);
-            assert_eq!(expected, decoded.reencode());
-            assert_eq!(2, DecodedTags::decode_str(&encoded).tags.len());
+            let err = decoded.encode_into(&mut encoded).unwrap_err();
+            assert!(matches!(err, EncodeError::InvalidTag { index } if index == invalid_index));
+            assert_eq!(
+                format!("invalid tag at index {invalid_index}"),
+                err.to_string()
+            );
+            // Nothing is written
+            assert_eq!("", encoded);
+            let err = decoded.reencode().unwrap_err();
+            assert!(matches!(err, EncodeError::InvalidTag { index } if index == invalid_index));
         }
-        // No separator is added if all tags are skipped
-        let decoded = DecodedTags::new(vec![invalid_tag], "text".into());
-        assert_eq!("text", decoded.reencode());
+    }
+}
+
+#[test]
+fn encode_should_report_the_first_invalid_tag() {
+    let mut decoded = DecodedTags::decode_str("#A #B #C");
+    decoded.tags[1] = Tag::default();
+    decoded.tags[2] = Tag::default();
+    assert!(matches!(
+        decoded.reencode(),
+        Err(EncodeError::InvalidTag { index: 1 })
+    ));
+}
+
+#[test]
+fn encode_should_report_write_errors() {
+    struct FailingWriter;
+    impl std::fmt::Write for FailingWriter {
+        fn write_str(&mut self, _: &str) -> std::fmt::Result {
+            Err(std::fmt::Error)
+        }
+    }
+    for text in ["#A", "text #A"] {
+        let decoded = DecodedTags::decode_str(text);
+        assert!(matches!(
+            decoded.encode_into(&mut FailingWriter),
+            Err(EncodeError::Write(_))
+        ));
     }
 }
 
@@ -620,7 +654,10 @@ fn reorder_and_dedup_non_adjacent_tags_with_properties() {
         DecodedTags::decode_str("f?p=1#a f?p=2#a f?p=1#a f#a f?p=2#a f?p=1&q=0#a f#a");
     assert_eq!(7, decoded.tags.len());
     decoded.reorder_and_dedup();
-    assert_eq!("f#a f?p=1#a f?p=1&q=0#a f?p=2#a", decoded.reencode());
+    assert_eq!(
+        "f#a f?p=1#a f?p=1&q=0#a f?p=2#a",
+        decoded.reencode().unwrap()
+    );
 }
 
 #[test]

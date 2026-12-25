@@ -275,6 +275,20 @@ pub enum DecodeError {
     Parse(anyhow::Error),
 }
 
+/// An encoding error
+#[derive(Debug, Display, Error)]
+pub enum EncodeError {
+    /// Invalid tag.
+    #[display("invalid tag at index {index}")]
+    InvalidTag {
+        /// The index of the first invalid tag in [`DecodedTags::tags`].
+        index: usize,
+    },
+
+    /// Writing into the buffer failed.
+    Write(fmt::Error),
+}
+
 /// Check if the encoded input starts with a URI scheme.
 ///
 /// <https://www.rfc-editor.org/rfc/rfc3986#section-3.1>
@@ -506,31 +520,46 @@ where
     /// Decoded tags that have not been modified are written with their
     /// original token. All other tags are encoded with [`Tag::encode_into()`].
     ///
-    /// Invalid tags are skipped, because they cannot be decoded again and would
-    /// also prevent decoding of all preceding tags. Use [`Tag::is_valid()`] to
-    /// check tags after modifying them.
-    ///
     /// # Errors
     ///
-    /// Returns an [`fmt::Error`] if writing into the buffer fails.
-    pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
-        write.write_str(&self.undecoded_prefix)?;
+    /// Returns [`EncodeError::InvalidTag`] if any of the tags is invalid. Nothing
+    /// is written in this case. Invalid tags cannot be decoded again and would
+    /// also prevent decoding of all preceding tags.
+    ///
+    /// Returns [`EncodeError::Write`] if writing into the buffer fails.
+    pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> Result<(), EncodeError> {
+        self.check_tags()?;
+        write
+            .write_str(&self.undecoded_prefix)
+            .map_err(EncodeError::Write)?;
         let append_separator = Self::needs_separator_after_prefix(&self.undecoded_prefix);
         self.encode_tags_into(append_separator, write)
+            .map_err(EncodeError::Write)
     }
 
     /// Re-encode the contents.
     ///
     /// Same as [`Self::encode_into()`], but reuses the buffer of
-    /// the `undecoded_prefix` for the result. Invalid tags are skipped.
-    #[must_use]
-    pub fn reencode(mut self) -> String {
+    /// the `undecoded_prefix` for the result.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EncodeError::InvalidTag`] if any of the tags is invalid.
+    pub fn reencode(mut self) -> Result<String, EncodeError> {
+        self.check_tags()?;
         let mut reencoded = std::mem::take(&mut self.undecoded_prefix);
         let append_separator = Self::needs_separator_after_prefix(&reencoded);
-        let result = self.encode_tags_into(append_separator, &mut reencoded);
-        // Writing into a `String` never fails.
-        debug_assert!(result.is_ok());
-        reencoded
+        self.encode_tags_into(append_separator, &mut reencoded)
+            .map_err(EncodeError::Write)?;
+        Ok(reencoded)
+    }
+
+    /// Check that all tags are valid.
+    fn check_tags(&self) -> Result<(), EncodeError> {
+        match self.tags.iter().position(|tag| !tag.is_valid()) {
+            Some(index) => Err(EncodeError::InvalidTag { index }),
+            None => Ok(()),
+        }
     }
 
     /// Check if a separator is needed between the undecoded prefix and the first tag.
@@ -541,7 +570,9 @@ where
         !undecoded_prefix.is_empty() && !undecoded_prefix.ends_with(char::is_whitespace)
     }
 
-    /// Encode all valid tags separated by whitespace.
+    /// Encode tags separated by whitespace.
+    ///
+    /// All tags must be valid.
     ///
     /// If `append_separator` is `true` a separator is written before the first tag.
     fn encode_tags_into<W: fmt::Write>(
@@ -557,7 +588,7 @@ where
             .iter()
             .filter_map(|token| Some((Tag::decode_str(token).ok()?, token)))
             .collect::<Vec<_>>();
-        for tag in self.tags.iter().filter(|tag| tag.is_valid()) {
+        for tag in &self.tags {
             if append_separator {
                 write.write_char(JOIN_ENCODED_TOKENS_CHAR)?;
             }

@@ -126,7 +126,7 @@ proptest! {
         // Must not panic
         let mut decoded = DecodedTags::decode_str(&input);
         prop_assert!(decoded.tags.iter().all(Tag::is_valid));
-        let reencoded = decoded.clone().reencode();
+        let reencoded = decoded.clone().reencode().unwrap();
         // Only whitespace might change
         prop_assert!(
             input.split_whitespace().eq(reencoded.split_whitespace()),
