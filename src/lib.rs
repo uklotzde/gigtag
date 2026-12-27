@@ -7,9 +7,13 @@
 
 pub mod docs;
 
-use std::{borrow::Cow, cmp::Reverse, fmt, str::FromStr};
+use std::{
+    borrow::Cow,
+    cmp::Reverse,
+    fmt,
+    str::{FromStr, Utf8Error},
+};
 
-use anyhow::bail;
 use derive_more::{Display, Error};
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 
@@ -20,7 +24,7 @@ pub mod label;
 pub use self::label::Label;
 
 pub mod props;
-pub use self::props::{Name, Property, Value};
+pub use self::props::{InvalidPropertyError, Name, Property, Value};
 
 pub trait StringTyped: Sized + AsRef<str> + fmt::Debug + fmt::Display {
     fn from_str_slice(s: &str) -> Self;
@@ -102,9 +106,12 @@ fn is_valid_component(component: &str) -> bool {
     component.trim() == component && !component.starts_with('/')
 }
 
+/// The components of a tag
+///
+/// The combination of components is not validated. Use [`Tag::from_parts()`]
+/// to obtain a valid tag.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-/// A tag
-pub struct Tag<F, L, N, V> {
+pub struct TagParts<F, L, N, V> {
     /// The label
     pub label: L,
 
@@ -115,61 +122,141 @@ pub struct Tag<F, L, N, V> {
     pub props: Vec<Property<N, V>>,
 }
 
+/// Reason why [`TagParts`] do not form a valid [`Tag`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, Error)]
+pub enum InvalidTagError {
+    /// The label is invalid, see also [`label::is_valid()`].
+    #[display("invalid label")]
+    Label,
+
+    /// The facet is invalid, see also [`facet::is_valid()`].
+    #[display("invalid facet")]
+    Facet,
+
+    /// Tags without a label need a facet that either has a date-like suffix
+    /// or is accompanied by properties.
+    #[display("neither a label nor a facet with properties or a date-like suffix")]
+    Incomplete,
+}
+
+/// A valid tag
+///
+/// Tags are immutable. Use [`Tag::into_parts()`] and [`Tag::from_parts()`]
+/// for modifying a tag.
+///
+/// Tags are equal if their components are equal, regardless of how they
+/// have been encoded originally.
+#[derive(Debug, Clone)]
+pub struct Tag<F, L, N, V> {
+    parts: TagParts<F, L, N, V>,
+
+    /// The token from which the tag has been decoded by [`DecodedTags::decode_str()`].
+    ///
+    /// Only present if it differs from the result of [`Tag::encode()`].
+    original_token: Option<String>,
+}
+
+impl<F, L, N, V> PartialEq for Tag<F, L, N, V>
+where
+    F: PartialEq,
+    L: PartialEq,
+    N: PartialEq,
+    V: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            parts,
+            original_token: _,
+        } = self;
+        *parts == other.parts
+    }
+}
+
+impl<F, L, N, V> Eq for Tag<F, L, N, V>
+where
+    F: Eq,
+    L: Eq,
+    N: Eq,
+    V: Eq,
+{
+}
+
 impl<F, L, N, V> Tag<F, L, N, V>
 where
     F: Facet,
     L: Label,
     N: Name,
 {
+    /// Create a tag from its components.
+    ///
+    /// Valid tags could be encoded and decoded again without loss.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`InvalidTagError`] if the components do not form a valid tag.
+    pub fn from_parts(parts: TagParts<F, L, N, V>) -> Result<Self, InvalidTagError> {
+        let TagParts {
+            label,
+            facet,
+            props,
+        } = &parts;
+        if !label.is_valid() {
+            return Err(InvalidTagError::Label);
+        }
+        if !facet.is_valid() {
+            return Err(InvalidTagError::Facet);
+        }
+        if label.is_empty()
+            && (facet.is_empty() || (props.is_empty() && !facet.has_date_like_suffix()))
+        {
+            return Err(InvalidTagError::Incomplete);
+        }
+        Ok(Self {
+            parts,
+            original_token: None,
+        })
+    }
+
+    /// Dissolve the tag into its components.
+    #[must_use]
+    pub fn into_parts(self) -> TagParts<F, L, N, V> {
+        self.parts
+    }
+
     /// Check for a non-empty label.
     #[must_use]
     pub fn has_label(&self) -> bool {
-        !self.label.is_empty()
+        !self.label().is_empty()
     }
 
     /// Return the empty or valid label.
     #[must_use]
-    pub fn label(&self) -> &L {
-        debug_assert!(self.label.is_valid());
-        &self.label
+    pub const fn label(&self) -> &L {
+        &self.parts.label
     }
 
     /// Check for a non-empty facet.
     #[must_use]
     pub fn has_facet(&self) -> bool {
-        !self.facet.is_empty()
+        !self.facet().is_empty()
     }
 
     /// Return the empty or valid facet.
     #[must_use]
-    pub fn facet(&self) -> &F {
-        debug_assert!(self.facet.is_valid());
-        &self.facet
+    pub const fn facet(&self) -> &F {
+        &self.parts.facet
     }
 
     /// Check for non-empty properties.
     #[must_use]
     pub const fn has_props(&self) -> bool {
-        !self.props.is_empty()
+        !self.props().is_empty()
     }
 
     /// Return the properties.
     #[must_use]
-    pub fn props(&self) -> &[Property<N, V>] {
-        debug_assert!(self.props.iter().all(Property::is_valid));
-        &self.props
-    }
-
-    /// Check if the tag is valid.
-    ///
-    /// Valid tags could be encoded and decoded again without loss.
-    #[must_use]
-    pub fn is_valid(&self) -> bool {
-        self.label.is_valid()
-            && self.facet.is_valid()
-            && self.props.iter().all(Property::is_valid)
-            && (self.has_label()
-                || (self.has_facet() && (self.has_props() || self.facet.has_date_like_suffix())))
+    pub const fn props(&self) -> &[Property<N, V>] {
+        self.parts.props.as_slice()
     }
 }
 
@@ -218,32 +305,32 @@ where
 {
     /// Encode a tag as a string.
     ///
-    /// The tag must be valid.
-    ///
     /// # Errors
     ///
     /// Returns an [`fmt::Error`] if writing into the buffer fails.
     pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
-        debug_assert!(self.is_valid());
-        let encoded_facet = utf8_percent_encode(self.facet().as_str(), encoding::FACET);
+        let TagParts {
+            label,
+            facet,
+            props,
+        } = &self.parts;
+        let encoded_facet = utf8_percent_encode(facet.as_str(), encoding::FACET);
         write!(write, "{encoded_facet}")?;
         let mut separator = '?';
-        for Property { name, value } in self.props() {
-            let encoded_name = utf8_percent_encode(name.as_str(), encoding::PROPS);
-            let encoded_value = utf8_percent_encode(value.as_str(), encoding::PROPS);
+        for prop in props {
+            let encoded_name = utf8_percent_encode(prop.name().as_str(), encoding::PROPS);
+            let encoded_value = utf8_percent_encode(prop.value().as_str(), encoding::PROPS);
             write!(write, "{separator}{encoded_name}={encoded_value}")?;
             separator = '&';
         }
-        if self.has_label() {
-            let encoded_label = utf8_percent_encode(self.label().as_str(), encoding::LABEL);
+        if !label.is_empty() {
+            let encoded_label = utf8_percent_encode(label.as_str(), encoding::LABEL);
             write!(write, "#{encoded_label}")?;
         }
         Ok(())
     }
 
     /// Encode a tag as a string.
-    ///
-    /// The tag must be valid.
     #[must_use]
     pub fn encode(&self) -> String {
         self.to_string()
@@ -263,28 +350,40 @@ where
 }
 
 /// A decoding error
-#[derive(Debug, Display, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, Error)]
 pub enum DecodeError {
-    /// Invalid tag.
-    #[display("invalid")]
-    InvalidTag,
+    /// The encoded input is empty.
+    #[display("empty encoded input")]
+    Empty,
 
-    /// Parse error.
-    Parse(anyhow::Error),
-}
+    /// The encoded input has leading or trailing whitespace.
+    #[display("leading/trailing whitespace in encoded input")]
+    LeadingOrTrailingWhitespace,
 
-/// An encoding error
-#[derive(Debug, Display, Error)]
-pub enum EncodeError {
-    /// Invalid tag.
-    #[display("invalid tag at index {index}")]
-    InvalidTag {
-        /// The index of the first invalid tag in [`DecodedTags::tags`].
-        index: usize,
-    },
+    /// The encoded input contains an unencoded control character.
+    #[display("control character in encoded input")]
+    ControlCharacter,
 
-    /// Writing into the buffer failed.
-    Write(fmt::Error),
+    /// The encoded input starts with a backslash.
+    #[display("encoded input starts with a backslash `\\`")]
+    LeadingBackslash,
+
+    /// The encoded input starts with a URI scheme.
+    #[display("encoded input starts with a scheme")]
+    Scheme,
+
+    /// A percent-decoded component is not valid UTF-8.
+    Utf8(Utf8Error),
+
+    /// A property contains more than one unencoded `=` separator.
+    #[display("malformed name=value property")]
+    MalformedProperty,
+
+    /// A decoded property is invalid.
+    InvalidProperty(InvalidPropertyError),
+
+    /// The decoded components do not form a valid tag.
+    InvalidTag(InvalidTagError),
 }
 
 /// Check if the encoded input starts with a URI scheme.
@@ -299,29 +398,26 @@ fn starts_with_scheme(encoded: &str) -> bool {
     })
 }
 
-/// Parse and validate a single, encoded `name=value` property.
-fn parse_prop<N: Name, V: Value>(encoded: &str) -> anyhow::Result<Property<N, V>> {
+/// Percent-decode a single component.
+fn decode_component<T: StringTyped>(encoded: &str) -> Result<T, DecodeError> {
+    percent_decode_str(encoded)
+        .decode_utf8()
+        .map(T::from_cow_str)
+        .map_err(DecodeError::Utf8)
+}
+
+/// Decode a single, encoded `name=value` property.
+///
+/// Empty properties, e.g. caused by consecutive `&` separators,
+/// and properties with an empty name like `=value` are rejected.
+fn decode_prop<N: Name, V: Value>(encoded: &str) -> Result<Property<N, V>, DecodeError> {
     let (name_encoded, value_encoded) = encoded.split_once('=').unwrap_or((encoded, ""));
-    // Empty properties, e.g. caused by consecutive `&` separators,
-    // and properties with an empty name like `=value` are rejected.
-    if name_encoded.is_empty() {
-        bail!("missing property name");
-    }
     if value_encoded.contains('=') {
-        bail!(
-            "malformed name=value property '{name_value}'",
-            name_value = percent_decode_str(encoded).decode_utf8_lossy()
-        );
+        return Err(DecodeError::MalformedProperty);
     }
-    let name = percent_decode_str(name_encoded).decode_utf8()?;
-    if !props::is_name_valid(&name) {
-        bail!("invalid property name '{name}'");
-    }
-    let value = percent_decode_str(value_encoded).decode_utf8()?;
-    Ok(Property {
-        name: N::from_cow_str(name),
-        value: V::from_cow_str(value),
-    })
+    let name = decode_component(name_encoded)?;
+    let value = decode_component(value_encoded)?;
+    Property::new(name, value).map_err(DecodeError::InvalidProperty)
 }
 
 impl<F, L, N, V> Tag<F, L, N, V>
@@ -343,31 +439,20 @@ where
     ///
     /// Returns a [`DecodeError`] if the encoded input cannot be decoded as a valid tag.
     pub fn decode_str(encoded: &str) -> Result<Self, DecodeError> {
-        let tag = Self::parse_str(encoded).map_err(DecodeError::Parse)?;
-        if !tag.is_valid() {
-            return Err(DecodeError::InvalidTag);
-        }
-        Ok(tag)
-    }
-
-    /// Parse and validate the individual components.
-    ///
-    /// The resulting tag as a whole might still be invalid.
-    fn parse_str(encoded: &str) -> anyhow::Result<Self> {
         if encoded.trim() != encoded {
-            bail!("leading/trailing whitespace in encoded input");
+            return Err(DecodeError::LeadingOrTrailingWhitespace);
         }
         if encoded.is_empty() {
-            bail!("empty encoded input");
+            return Err(DecodeError::Empty);
         }
         // All control characters are percent-encoded when encoding a tag.
         if encoded.contains(|c: char| c.is_ascii_control()) {
-            bail!("control character in encoded input");
+            return Err(DecodeError::ControlCharacter);
         }
         // URL parsers treat a leading backslash like a leading slash. A leading
         // slash is rejected when validating the decoded facet.
         if encoded.starts_with('\\') {
-            bail!("encoded input starts with a backslash `\\`");
+            return Err(DecodeError::LeadingBackslash);
         }
         // The first `#` starts the fragment, which might contain any
         // of the other separators.
@@ -376,29 +461,22 @@ where
             .split_once('?')
             .unwrap_or((path_and_query, ""));
         if starts_with_scheme(path) {
-            bail!("encoded input starts with a scheme");
-        }
-        let label = percent_decode_str(fragment).decode_utf8()?;
-        if !label::is_valid(&label) {
-            bail!("invalid label '{label}'");
-        }
-        let facet = percent_decode_str(path).decode_utf8()?;
-        if !facet::is_valid(&facet) {
-            bail!("invalid facet '{facet}'");
+            return Err(DecodeError::Scheme);
         }
         let props = if query.is_empty() {
             vec![]
         } else {
             query
                 .split('&')
-                .map(parse_prop)
-                .collect::<anyhow::Result<_>>()?
+                .map(decode_prop)
+                .collect::<Result<_, _>>()?
         };
-        Ok(Self {
-            label: L::from_cow_str(label),
-            facet: F::from_cow_str(facet),
+        Self::from_parts(TagParts {
+            label: decode_component(fragment)?,
+            facet: decode_component(path)?,
             props,
         })
+        .map_err(DecodeError::InvalidTag)
     }
 }
 
@@ -419,18 +497,46 @@ where
 }
 
 /// Tags decoded from a text field
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Other than for a single [`Tag`] the original tokens are considered when
+/// comparing for equality. Equal instances are re-encoded as the same text.
+#[derive(Debug, Clone)]
 pub struct DecodedTags<F, L, N, V> {
-    /// Valid, decoded tags
+    /// The decoded tags
     pub tags: Vec<Tag<F, L, N, V>>,
 
     /// The remaining, undecoded prefix.
     pub undecoded_prefix: String,
+}
 
-    /// The original tokens of all decoded tags.
-    ///
-    /// Empty if encoding the decoded tags reproduces all original tokens.
-    original_tokens: Vec<String>,
+impl<F, L, N, V> PartialEq for DecodedTags<F, L, N, V>
+where
+    F: PartialEq,
+    L: PartialEq,
+    N: PartialEq,
+    V: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            tags,
+            undecoded_prefix,
+        } = self;
+        *undecoded_prefix == other.undecoded_prefix
+            && *tags == other.tags
+            && tags
+                .iter()
+                .map(|tag| &tag.original_token)
+                .eq(other.tags.iter().map(|tag| &tag.original_token))
+    }
+}
+
+impl<F, L, N, V> Eq for DecodedTags<F, L, N, V>
+where
+    F: Eq,
+    L: Eq,
+    N: Eq,
+    V: Eq,
+{
 }
 
 const JOIN_ENCODED_TOKENS_CHAR: char = ' ';
@@ -448,7 +554,6 @@ where
         Self {
             tags,
             undecoded_prefix,
-            original_tokens: vec![],
         }
     }
 
@@ -460,7 +565,8 @@ where
     pub fn decode_str(encoded: &str) -> Self {
         let mut undecoded_prefix = encoded;
         let mut tags = vec![];
-        let mut tokens = vec![];
+        // Reuse a single buffer for encoding all tags.
+        let mut reencoded = String::new();
         loop {
             // Skip trailing whitespace, but stop at the first newline character.
             let remainder =
@@ -484,29 +590,20 @@ where
             );
             debug_assert_ne!(next_token, "");
             debug_assert_eq!(next_token.trim(), next_token);
-            let Ok(tag) = Tag::decode_str(next_token) else {
+            let Ok(mut tag) = Tag::decode_str(next_token) else {
                 break;
             };
+            reencoded.clear();
+            if tag.encode_into(&mut reencoded).is_err() || reencoded != next_token {
+                tag.original_token = Some(next_token.to_owned());
+            }
             tags.push(tag);
-            tokens.push(next_token);
             undecoded_prefix = next_remainder;
         }
         tags.reverse();
-        tokens.reverse();
-        // Reuse a single buffer for encoding all tags.
-        let mut reencoded = String::new();
-        let original_tokens = if tags.iter().zip(&tokens).all(|(tag, token)| {
-            reencoded.clear();
-            tag.encode_into(&mut reencoded).is_ok() && reencoded == *token
-        }) {
-            vec![]
-        } else {
-            tokens.into_iter().map(ToOwned::to_owned).collect()
-        };
         Self {
             tags,
             undecoded_prefix: undecoded_prefix.to_owned(),
-            original_tokens,
         }
     }
 
@@ -516,61 +613,27 @@ where
     /// `undecoded_prefix` is not empty and does not end with a
     /// whitespace character.
     ///
-    /// Decoded tags that have not been modified are written with their
-    /// original token. All other tags are encoded with [`Tag::encode_into()`].
+    /// Tags obtained from [`Self::decode_str()`] are written with their original
+    /// token. All other tags are encoded with [`Tag::encode_into()`], including
+    /// those that have been recreated with [`Tag::from_parts()`].
     ///
     /// # Errors
     ///
-    /// Returns [`EncodeError::InvalidTag`] if any of the tags is invalid. Nothing
-    /// is written in this case. Invalid tags cannot be decoded again and would
-    /// also prevent decoding of all preceding tags.
-    ///
-    /// Returns [`EncodeError::Write`] if writing into the buffer fails.
-    pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> Result<(), EncodeError> {
-        if let Some(index) = self.tags.iter().position(|tag| !tag.is_valid()) {
-            return Err(EncodeError::InvalidTag { index });
-        }
-        self.write_into(write).map_err(EncodeError::Write)
-    }
-
-    /// Re-encode the contents.
-    ///
-    /// Same as [`Self::encode_into()`], but returns the result as a string.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EncodeError::InvalidTag`] if any of the tags is invalid.
-    pub fn reencode(self) -> Result<String, EncodeError> {
-        let mut reencoded = String::new();
-        self.encode_into(&mut reencoded)?;
-        Ok(reencoded)
-    }
-
-    /// Write the undecoded prefix and all tags, separated by whitespace.
-    ///
-    /// All tags must be valid.
-    fn write_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
-        write.write_str(&self.undecoded_prefix)?;
-        let mut append_separator = !self.undecoded_prefix.is_empty()
-            && !self.undecoded_prefix.ends_with(char::is_whitespace);
-        // Decode the original tokens again to find those of unmodified tags.
-        // Equal tags might have different tokens. Each token is used only once
-        // to preserve all of them.
-        let mut unused_tokens = self
-            .original_tokens
-            .iter()
-            .filter_map(|token| Some((Tag::decode_str(token).ok()?, token)))
-            .collect::<Vec<_>>();
-        for tag in &self.tags {
+    /// Returns an [`fmt::Error`] if writing into the buffer fails.
+    pub fn encode_into<W: fmt::Write>(&self, write: &mut W) -> fmt::Result {
+        let Self {
+            tags,
+            undecoded_prefix,
+        } = self;
+        write.write_str(undecoded_prefix)?;
+        let mut append_separator =
+            !undecoded_prefix.is_empty() && !undecoded_prefix.ends_with(char::is_whitespace);
+        for tag in tags {
             if append_separator {
                 write.write_char(JOIN_ENCODED_TOKENS_CHAR)?;
             }
-            if let Some(index) = unused_tokens
-                .iter()
-                .position(|(original_tag, _)| original_tag == tag)
-            {
-                let (_, token) = unused_tokens.remove(index);
-                write.write_str(token)?;
+            if let Some(original_token) = &tag.original_token {
+                write.write_str(original_token)?;
             } else {
                 tag.encode_into(write)?;
             }
@@ -579,7 +642,17 @@ where
         Ok(())
     }
 
+    /// Re-encode the contents.
+    ///
+    /// Same as [`Self::encode_into()`], but returns the result as a string.
+    #[must_use]
+    pub fn reencode(&self) -> String {
+        self.to_string()
+    }
+
     /// Reorder and deduplicate tags.
+    ///
+    /// The first of multiple equal tags is retained, including its original token.
     ///
     /// Canonical ordering:
     ///   1. Tags without a facet
@@ -592,35 +665,55 @@ where
     ///
     /// Tags with a date-like facet are sorted in descending order by their
     /// date-like suffix, i.e. newer dates are sorted before older dates.
-    ///
-    /// Invalid tags are permitted and sorted by the same rules.
     pub fn reorder_and_dedup(&mut self) {
         fn props_key<N: Name, V: Value>(
             props: &[Property<N, V>],
         ) -> impl Iterator<Item = (&str, &str)> {
             props
                 .iter()
-                .map(|prop| (prop.name.as_str(), prop.value.as_str()))
+                .map(|prop| (prop.name().as_str(), prop.value().as_str()))
         }
         self.tags.sort_by(|lhs, rhs| {
-            let lhs_date_like_suffix = facet::date_like_suffix(lhs.facet.as_str());
-            let rhs_date_like_suffix = facet::date_like_suffix(rhs.facet.as_str());
+            let TagParts {
+                label: lhs_label,
+                facet: lhs_facet,
+                props: lhs_props,
+            } = &lhs.parts;
+            let TagParts {
+                label: rhs_label,
+                facet: rhs_facet,
+                props: rhs_props,
+            } = &rhs.parts;
+            let lhs_date_like_suffix = facet::date_like_suffix(lhs_facet.as_str());
+            let rhs_date_like_suffix = facet::date_like_suffix(rhs_facet.as_str());
             // Tags with a date-like facet after all other tags (`None` < `Some`),
             // in descending order by decimal digits encoded as ASCII chars
             lhs_date_like_suffix
                 .map(Reverse)
                 .cmp(&rhs_date_like_suffix.map(Reverse))
                 // Tags without a facet before tags with a facet
-                .then_with(|| lhs.has_facet().cmp(&rhs.has_facet()))
-                .then_with(|| lhs.facet.cmp(&rhs.facet))
+                .then_with(|| rhs_facet.is_empty().cmp(&lhs_facet.is_empty()))
+                .then_with(|| lhs_facet.cmp(rhs_facet))
                 // Tags with a label before tags without a label
-                .then_with(|| rhs.has_label().cmp(&lhs.has_label()))
-                .then_with(|| lhs.label.cmp(&rhs.label))
+                .then_with(|| lhs_label.is_empty().cmp(&rhs_label.is_empty()))
+                .then_with(|| lhs_label.cmp(rhs_label))
                 // Tags with equal facets and labels by their properties
                 // to ensure that all duplicates become adjacent
-                .then_with(|| props_key(&lhs.props).cmp(props_key(&rhs.props)))
+                .then_with(|| props_key(lhs_props).cmp(props_key(rhs_props)))
         });
         self.tags.dedup();
+    }
+}
+
+impl<F, L, N, V> fmt::Display for DecodedTags<F, L, N, V>
+where
+    F: Facet,
+    L: Label,
+    N: Name,
+    V: Value,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.encode_into(f)
     }
 }
 

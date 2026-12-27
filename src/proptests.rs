@@ -5,9 +5,11 @@
 
 use proptest::prelude::*;
 
-use crate::{Facet as _, Property, facet};
+use crate::{Facet as _, facet};
 
 type Tag = super::Tag<String, String, String, String>;
+type TagParts = super::TagParts<String, String, String, String>;
+type Property = super::Property<String, String>;
 type DecodedTags = super::DecodedTags<String, String, String, String>;
 
 /// Characters with a special meaning for encoding, decoding, or tokenizing.
@@ -53,9 +55,9 @@ fn valid_facet() -> impl Strategy<Value = String> {
     )
 }
 
-fn valid_prop() -> impl Strategy<Value = Property<String, String>> {
-    (valid_component(8), any_string(8)).prop_filter_map("empty name", |(name, value)| {
-        (!name.is_empty()).then_some(Property { name, value })
+fn valid_prop() -> impl Strategy<Value = Property> {
+    (valid_component(8), any_string(8)).prop_filter_map("invalid property", |(name, value)| {
+        Property::new(name, value).ok()
     })
 }
 
@@ -65,12 +67,14 @@ fn valid_tag() -> impl Strategy<Value = Tag> {
         valid_facet(),
         prop::collection::vec(valid_prop(), 0..=3),
     )
-        .prop_map(|(label, facet, props)| Tag {
-            label,
-            facet,
-            props,
+        .prop_filter_map("invalid tag", |(label, facet, props)| {
+            Tag::from_parts(TagParts {
+                label,
+                facet,
+                props,
+            })
+            .ok()
         })
-        .prop_filter("invalid tag", Tag::is_valid)
 }
 
 fn whitespace_separator() -> impl Strategy<Value = &'static str> {
@@ -112,7 +116,6 @@ proptest! {
     fn decode_arbitrary_tag_without_panic(input in any_string(24)) {
         // Must not panic
         if let Ok(tag) = Tag::decode_str(&input) {
-            prop_assert!(tag.is_valid());
             // Unencoded control characters must be rejected
             prop_assert!(!input.contains(|c: char| c.is_ascii_control()), "{input:?}");
             let redecoded = Tag::decode_str(&tag.encode()).ok();
@@ -125,8 +128,7 @@ proptest! {
     fn decode_arbitrary_text_without_panic(input in any_string(48)) {
         // Must not panic
         let mut decoded = DecodedTags::decode_str(&input);
-        prop_assert!(decoded.tags.iter().all(Tag::is_valid));
-        let reencoded = decoded.clone().reencode().unwrap();
+        let reencoded = decoded.reencode();
         // Only whitespace might change
         prop_assert!(
             input.split_whitespace().eq(reencoded.split_whitespace()),

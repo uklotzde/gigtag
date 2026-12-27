@@ -1,76 +1,68 @@
 // SPDX-FileCopyrightText: The gigtag authors
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::{EncodeError, Facet as _, Property};
+use crate::{DecodeError, Facet as _, InvalidPropertyError, InvalidTagError};
 
 type Tag = super::Tag<String, String, String, String>;
+type TagParts = super::TagParts<String, String, String, String>;
+type Property = super::Property<String, String>;
 type DecodedTags = super::DecodedTags<String, String, String, String>;
+
+fn prop(name: &str, value: &str) -> Property {
+    Property::new(name.to_owned(), value.to_owned()).unwrap()
+}
+
+fn try_tag(label: &str, facet: &str, props: Vec<Property>) -> Result<Tag, InvalidTagError> {
+    Tag::from_parts(TagParts {
+        label: label.to_owned(),
+        facet: facet.to_owned(),
+        props,
+    })
+}
 
 #[test]
 fn empty_tag_is_invalid() {
-    assert!(!Tag::default().is_valid());
+    assert_eq!(
+        Err(InvalidTagError::Incomplete),
+        Tag::from_parts(TagParts::default())
+    );
 }
 
 #[test]
 fn tag_with_only_a_label_is_valid() {
-    assert!(
-        Tag {
-            label: "A label".to_owned(),
-            ..Default::default()
-        }
-        .is_valid()
-    );
+    let parts = TagParts {
+        label: "A label".to_owned(),
+        ..Default::default()
+    };
+    let tag = Tag::from_parts(parts.clone()).unwrap();
+    assert_eq!("A label", tag.label());
+    assert_eq!(parts, tag.into_parts());
 }
 
 #[test]
 fn tag_with_only_a_date_like_facet_is_valid() {
-    assert!(
-        Tag {
-            facet: "@01234567".to_owned(),
-            ..Default::default()
-        }
-        .is_valid()
-    );
+    assert!(try_tag("", "@01234567", vec![]).is_ok());
 }
 
 #[test]
 fn tag_with_only_a_non_date_like_facet_is_invalid() {
-    assert!(
-        !Tag {
-            facet: "non-date-like-facet".to_owned(),
-            ..Default::default()
-        }
-        .is_valid()
+    assert_eq!(
+        Err(InvalidTagError::Incomplete),
+        try_tag("", "non-date-like-facet", vec![])
     );
 }
 
 #[test]
 fn tag_with_only_properties_is_invalid() {
-    assert!(
-        !Tag {
-            props: vec![Property {
-                name: "name".to_owned(),
-                value: "value".to_owned(),
-            },],
-            ..Default::default()
-        }
-        .is_valid()
+    assert_eq!(
+        Err(InvalidTagError::Incomplete),
+        try_tag("", "", vec![prop("name", "value")])
     );
 }
 
 #[test]
 fn tag_with_only_a_non_date_like_facet_and_props_is_valid() {
-    assert!(
-        Tag {
-            facet: "non-date-like-facet".to_owned(),
-            props: vec![Property {
-                name: "name".to_owned(),
-                value: "value".to_owned(),
-            },],
-            ..Default::default()
-        }
-        .is_valid()
-    );
+    assert!(try_tag("", "non-date-like-facet", vec![prop("name", "value")]).is_ok());
 }
 
 /// Encode and decode all valid combinations of the given components.
@@ -80,18 +72,18 @@ fn tag_with_only_a_non_date_like_facet_and_props_is_valid() {
 fn assert_encode_decode(
     (label, encoded_label): (&String, &str),
     (facet, encoded_facet): (&String, &str),
-    (props, encoded_props): (&Vec<Property<String, String>>, &str),
+    (props, encoded_props): (&Vec<Property>, &str),
 ) {
-    for (tag, encoded) in [
+    for (parts, encoded) in [
         (
-            Tag {
+            TagParts {
                 label: label.clone(),
                 ..Default::default()
             },
             format!("#{encoded_label}"),
         ),
         (
-            Tag {
+            TagParts {
                 label: label.clone(),
                 facet: facet.clone(),
                 ..Default::default()
@@ -99,7 +91,7 @@ fn assert_encode_decode(
             format!("{encoded_facet}#{encoded_label}"),
         ),
         (
-            Tag {
+            TagParts {
                 label: label.clone(),
                 props: props.clone(),
                 ..Default::default()
@@ -107,7 +99,7 @@ fn assert_encode_decode(
             format!("?{encoded_props}#{encoded_label}"),
         ),
         (
-            Tag {
+            TagParts {
                 facet: facet.clone(),
                 props: props.clone(),
                 ..Default::default()
@@ -115,7 +107,7 @@ fn assert_encode_decode(
             format!("{encoded_facet}?{encoded_props}"),
         ),
         (
-            Tag {
+            TagParts {
                 label: label.clone(),
                 facet: facet.clone(),
                 props: props.clone(),
@@ -123,6 +115,7 @@ fn assert_encode_decode(
             format!("{encoded_facet}?{encoded_props}#{encoded_label}"),
         ),
     ] {
+        let tag = Tag::from_parts(parts).unwrap();
         assert_eq!(encoded, tag.encode());
         assert_eq!(tag, Tag::decode_str(&encoded).unwrap());
     }
@@ -135,14 +128,8 @@ fn encode_decode() {
     let facet = "a/date//facet+with ?special#characters and whitespace@20220625".to_owned();
     let encoded_facet = "a/date//facet+with%20%3Fspecial%23characters%20and%20whitespace@20220625";
     let props = vec![
-        Property {
-            name: "prop?\n \t1".to_owned(),
-            value: "Hello, World!".to_owned(),
-        },
-        Property {
-            name: "prop #2".to_owned(),
-            value: "0.123".to_owned(),
-        },
+        prop("prop?\n \t1", "Hello, World!"),
+        prop("prop #2", "0.123"),
     ];
     let encoded_props = "prop?%0A%20%091=Hello,%20World!&prop%20%232=0.123";
     assert_encode_decode(
@@ -158,10 +145,10 @@ fn encode_decode_reserved_and_special_characters() {
     let encoded_label = "!#$&'()*+,/:;=?@[]%25Label~!#$&'()*+,/:;=?@[]";
     let facet = "!#$&'()*+,/:;=?@[]%Facet~!#$&'()*+,/:;=?@[]".to_owned();
     let encoded_facet = "!%23$&'()*+,/%3A;=%3F@[]%25Facet~!%23$&'()*+,/%3A;=%3F@[]";
-    let props = vec![Property {
-        name: "!#$&'()*+,/:;=?@[]%Name~!#$&'()*+,/:;=?@[]".to_owned(),
-        value: "!#$&'()*+,/:;=?@[]%Value~!#$&'()*+,/:;=?@[]".to_owned(),
-    }];
+    let props = vec![prop(
+        "!#$&'()*+,/:;=?@[]%Name~!#$&'()*+,/:;=?@[]",
+        "!#$&'()*+,/:;=?@[]%Value~!#$&'()*+,/:;=?@[]",
+    )];
     let encoded_props = "!%23$%26'()*+,/:;%3D?@[]%25Name~!%23$%26'()*+,/:;%3D?@[]=!%23$%26'()*+,/:\
                          ;%3D?@[]%25Value~!%23$%26'()*+,/:;%3D?@[]";
     assert_encode_decode(
@@ -257,12 +244,12 @@ fn tags_with_date_facets() {
         ("text@20220625", true),
         ("20220625", false),
     ] {
-        let tag = Tag {
+        let parts = TagParts {
             facet: facet.into(),
             ..Default::default()
         };
-        assert_eq!(is_date_like, tag.is_valid(), "{facet}");
-        assert_eq!(is_date_like, tag.facet().has_date_like_suffix(), "{facet}");
+        assert_eq!(is_date_like, parts.facet.has_date_like_suffix(), "{facet}");
+        assert_eq!(is_date_like, Tag::from_parts(parts).is_ok(), "{facet}");
     }
 }
 
@@ -270,7 +257,6 @@ fn tags_with_date_facets() {
 fn reencode() {
     fn reencode(encoded: &str) {
         let decoded = Tag::decode_str(encoded).unwrap();
-        assert!(decoded.is_valid());
         assert_eq!(encoded, decoded.encode());
     }
     reencode("#My%20Label");
@@ -317,7 +303,7 @@ fn decoding_should_skip_empty_components() {
 fn decode_and_reencode_single_tag_without_leading_or_trailing_whitespace() {
     let decoded_tags = DecodedTags::decode_str("#Tag1");
     assert_eq!(decoded_tags.undecoded_prefix, "");
-    let reencoded = decoded_tags.reencode().unwrap();
+    let reencoded = decoded_tags.reencode();
     assert_eq!("#Tag1", reencoded);
 }
 
@@ -325,7 +311,7 @@ fn decode_and_reencode_single_tag_without_leading_or_trailing_whitespace() {
 fn decode_and_reencode_tags_exhaustive() {
     let decoded = DecodedTags::decode_str("  #Tag1\t#Tag%202  wishlist@20220526#Someone \t");
     assert_eq!(decoded.undecoded_prefix, "");
-    let reencoded = decoded.reencode().unwrap();
+    let reencoded = decoded.reencode();
     assert_eq!("#Tag1 #Tag%202 wishlist@20220526#Someone", reencoded);
 }
 
@@ -336,7 +322,7 @@ fn decode_and_reencode_tags_partially() {
     let decoded = DecodedTags::decode_str(&encoded);
     assert_eq!(undecoded_prefix, decoded.undecoded_prefix);
     assert_eq!(3, decoded.tags.len());
-    let reencoded = decoded.reencode().unwrap();
+    let reencoded = decoded.reencode();
     assert_eq!(
         format!("{undecoded_prefix}#Tag1 #Tag%202 wishlist@20220526#Someone"),
         reencoded
@@ -358,7 +344,7 @@ fn reencode_should_preserve_original_tokens() {
         let mut encoded = String::new();
         decoded.encode_into(&mut encoded).unwrap();
         assert_eq!(text, encoded);
-        assert_eq!(text, decoded.reencode().unwrap());
+        assert_eq!(text, decoded.reencode());
     }
 }
 
@@ -377,7 +363,7 @@ fn reencode_should_preserve_text_without_tags() {
         let decoded = DecodedTags::decode_str(text);
         assert!(decoded.tags.is_empty(), "{text:?}");
         assert_eq!(text, decoded.undecoded_prefix);
-        assert_eq!(text, decoded.reencode().unwrap());
+        assert_eq!(text, decoded.reencode());
     }
 }
 
@@ -392,7 +378,7 @@ fn reencode_should_preserve_leading_newlines() {
         let decoded = DecodedTags::decode_str(text);
         assert!(!decoded.tags.is_empty(), "{text:?}");
         assert_eq!(undecoded_prefix, decoded.undecoded_prefix);
-        assert_eq!(text, decoded.reencode().unwrap());
+        assert_eq!(text, decoded.reencode());
     }
 }
 
@@ -400,64 +386,59 @@ fn reencode_should_preserve_leading_newlines() {
 fn decode_should_discard_leading_whitespace_without_newline() {
     let decoded = DecodedTags::decode_str(" \t\u{a0}#A");
     assert_eq!("", decoded.undecoded_prefix);
-    assert_eq!("#A", decoded.reencode().unwrap());
+    assert_eq!("#A", decoded.reencode());
 }
 
 #[test]
 fn reencode_modified_tags_with_original_tokens() {
     let mut decoded = DecodedTags::decode_str("text: #ö #ü #ä #ä");
     assert_eq!(4, decoded.tags.len());
-    decoded.tags[1].label = "é".into();
+    let mut parts = decoded.tags[1].clone().into_parts();
+    parts.label = "é".into();
+    decoded.tags[1] = Tag::from_parts(parts).unwrap();
     decoded.tags.push("#new%20tag".parse().unwrap());
     decoded.reorder_and_dedup();
     // Only the modified tag is encoded anew
-    assert_eq!(
-        "text: #new%20tag #ä #%C3%A9 #ö",
-        decoded.reencode().unwrap()
-    );
+    assert_eq!("text: #new%20tag #ä #%C3%A9 #ö", decoded.reencode());
 }
 
 #[test]
-fn encode_should_fail_for_invalid_tags() {
-    // Leading whitespace in label
-    let invalid_label = Tag {
-        label: " B".into(),
-        ..Default::default()
-    };
-    // Neither a label, nor props, nor a date-like suffix
-    let only_facet = Tag {
-        facet: "facet".into(),
-        ..Default::default()
-    };
-    for invalid_tag in [invalid_label, only_facet, Tag::default()] {
-        assert!(!invalid_tag.is_valid());
-        for invalid_index in 0..3 {
-            let mut decoded = DecodedTags::decode_str("text #A #ä #C");
-            decoded.tags[invalid_index] = invalid_tag.clone();
-            let mut encoded = String::new();
-            let err = decoded.encode_into(&mut encoded).unwrap_err();
-            assert!(matches!(err, EncodeError::InvalidTag { index } if index == invalid_index));
-            assert_eq!(
-                format!("invalid tag at index {invalid_index}"),
-                err.to_string()
-            );
-            // Nothing is written
-            assert_eq!("", encoded);
-            let err = decoded.reencode().unwrap_err();
-            assert!(matches!(err, EncodeError::InvalidTag { index } if index == invalid_index));
-        }
-    }
+fn original_tokens_should_stick_to_their_tags() {
+    // Equal tags with different tokens
+    let mut decoded = DecodedTags::decode_str("#%C3%A4 #ä #%c3%a4");
+    assert_eq!(decoded.tags[0], decoded.tags[1]);
+    assert_eq!(decoded.tags[1], decoded.tags[2]);
+    decoded.tags.swap(0, 2);
+    assert_eq!("#%c3%a4 #ä #%C3%A4", decoded.reencode());
+    decoded.tags.remove(0);
+    assert_eq!("#ä #%C3%A4", decoded.reencode());
+    // Tags could be moved into another instance
+    let moved = DecodedTags::new(decoded.tags.clone(), "text".to_owned());
+    assert_eq!("text #ä #%C3%A4", moved.reencode());
+    // The first of multiple equal tags is retained
+    decoded.reorder_and_dedup();
+    assert_eq!("#ä", decoded.reencode());
+    // Tag::encode() and recreated tags do not use the original token
+    let tag = decoded.tags.remove(0);
+    assert_eq!("#%C3%A4", tag.encode());
+    decoded
+        .tags
+        .push(Tag::from_parts(tag.into_parts()).unwrap());
+    assert_eq!("#%C3%A4", decoded.reencode());
 }
 
 #[test]
-fn encode_should_report_the_first_invalid_tag() {
-    let mut decoded = DecodedTags::decode_str("#A #B #C");
-    decoded.tags[1] = Tag::default();
-    decoded.tags[2] = Tag::default();
-    assert!(matches!(
-        decoded.reencode(),
-        Err(EncodeError::InvalidTag { index: 1 })
-    ));
+fn decoded_tags_with_different_original_tokens_are_not_equal() {
+    let unencoded = DecodedTags::decode_str("#ä");
+    let encoded = DecodedTags::decode_str("#%C3%A4");
+    assert_eq!(unencoded.tags, encoded.tags);
+    assert_ne!(unencoded.reencode(), encoded.reencode());
+    assert_ne!(unencoded, encoded);
+
+    assert_eq!(unencoded, DecodedTags::decode_str(" #ä "));
+    // The original token is only relevant if it differs from the encoded tag.
+    let recreated = Tag::from_parts(encoded.tags[0].clone().into_parts()).unwrap();
+    assert_eq!(encoded, DecodedTags::new(vec![recreated], String::new()));
 }
 
 #[test]
@@ -470,10 +451,10 @@ fn encode_should_report_write_errors() {
     }
     for text in ["#A", "text #A"] {
         let decoded = DecodedTags::decode_str(text);
-        assert!(matches!(
-            decoded.encode_into(&mut FailingWriter),
-            Err(EncodeError::Write(_))
-        ));
+        assert_eq!(
+            Err(std::fmt::Error),
+            decoded.encode_into(&mut FailingWriter)
+        );
     }
 }
 
@@ -493,7 +474,7 @@ fn reorder_and_dedup1() {
         " Arbitrary comments with\twhitespace  before the first\n valid gig tag\t #A #C #b \
          non-data-like-facet#B non-data-like-facet#a @20220626#Label \
          wishlist@20220625#By%20someone wishlist@20220625 @20220624#Label @20220624#label",
-        decoded.reencode().unwrap()
+        decoded.reencode()
     );
 }
 
@@ -510,7 +491,7 @@ fn reorder_and_dedup2() {
     assert_eq!(
         " Arbitrary comments with\twhitespace  before the first\n valid gig tag #NoTagBeforeWhitespace \n#first_gigtag \
          @20220626#Label wishlist@20220625#By%20someone wishlist@20220625 @20220624#Label",
-        decoded.reencode().unwrap()
+        decoded.reencode()
     );
 }
 
@@ -562,7 +543,6 @@ fn decode_should_reject_properties_with_an_empty_name() {
     }
     // Empty values are still permitted
     let tag = "facet?a=&b#label".parse::<Tag>().unwrap();
-    assert!(tag.props().iter().all(Property::is_valid));
     assert_eq!(2, tag.props().len());
 }
 
@@ -575,35 +555,71 @@ fn decoded_tags_should_stop_at_property_with_an_empty_name() {
 
 #[test]
 fn tag_with_invalid_components_is_invalid() {
-    let valid = Tag {
-        label: "label".into(),
-        facet: "facet".into(),
-        props: vec![Property {
-            name: "name".into(),
-            value: "value".into(),
-        }],
-    };
-    assert!(valid.is_valid());
-
-    // Must not panic on any debug assertions
+    let props = vec![prop("name", "value")];
+    assert!(try_tag("label", "facet", props.clone()).is_ok());
     for label in [" label", "/label"] {
-        let tag = Tag {
-            label: label.into(),
-            ..valid.clone()
-        };
-        assert!(!tag.is_valid(), "{tag:?}");
+        assert_eq!(
+            Err(InvalidTagError::Label),
+            try_tag(label, "facet", props.clone())
+        );
     }
     for facet in ["a/../b", "facet ", "/facet", "facet @20220625"] {
-        let tag = Tag {
-            facet: facet.into(),
-            ..valid.clone()
-        };
-        assert!(!tag.is_valid(), "{tag:?}");
+        assert_eq!(
+            Err(InvalidTagError::Facet),
+            try_tag("label", facet, props.clone())
+        );
     }
-    for name in ["", "name "] {
-        let mut tag = valid.clone();
-        tag.props[0].name = name.into();
-        assert!(!tag.is_valid(), "{tag:?}");
+}
+
+#[test]
+fn property_with_empty_or_invalid_name_is_invalid() {
+    for (name, err) in [
+        ("", InvalidPropertyError::EmptyName),
+        ("name ", InvalidPropertyError::InvalidName),
+        ("/name", InvalidPropertyError::InvalidName),
+    ] {
+        assert_eq!(Err(err), Property::new(name.to_owned(), String::new()));
+    }
+    assert_eq!(
+        ("name".to_owned(), "value".to_owned()),
+        prop("name", "value").into_parts()
+    );
+}
+
+#[test]
+fn decode_should_report_the_cause() {
+    for (encoded, err) in [
+        ("", DecodeError::Empty),
+        (" #label", DecodeError::LeadingOrTrailingWhitespace),
+        ("a\nb#label", DecodeError::ControlCharacter),
+        ("\\a#label", DecodeError::LeadingBackslash),
+        ("genre:house#label", DecodeError::Scheme),
+        ("facet?a=b=c", DecodeError::MalformedProperty),
+        (
+            "facet?=value",
+            DecodeError::InvalidProperty(InvalidPropertyError::EmptyName),
+        ),
+        (
+            "facet?%20a=b",
+            DecodeError::InvalidProperty(InvalidPropertyError::InvalidName),
+        ),
+        ("#%20label", DecodeError::InvalidTag(InvalidTagError::Label)),
+        (
+            "/facet#label",
+            DecodeError::InvalidTag(InvalidTagError::Facet),
+        ),
+        (
+            "facet",
+            DecodeError::InvalidTag(InvalidTagError::Incomplete),
+        ),
+    ] {
+        assert_eq!(Err(err), Tag::decode_str(encoded), "{encoded:?}");
+    }
+    for encoded in ["#%FF", "%FF#label", "facet?%FF=value", "facet?name=%FF"] {
+        assert!(
+            matches!(Tag::decode_str(encoded), Err(DecodeError::Utf8(_))),
+            "{encoded}"
+        );
     }
 }
 
@@ -613,48 +629,7 @@ fn reorder_and_dedup_non_adjacent_tags_with_properties() {
         DecodedTags::decode_str("f?p=1#a f?p=2#a f?p=1#a f#a f?p=2#a f?p=1&q=0#a f#a");
     assert_eq!(7, decoded.tags.len());
     decoded.reorder_and_dedup();
-    assert_eq!(
-        "f#a f?p=1#a f?p=1&q=0#a f?p=2#a",
-        decoded.reencode().unwrap()
-    );
-}
-
-#[test]
-fn reorder_and_dedup_should_accept_invalid_tags() {
-    let valid = "facet?name=value#label".parse::<Tag>().unwrap();
-    let mut invalid_label = valid.clone();
-    invalid_label.label = " A".into();
-    let mut invalid_facet = valid.clone();
-    invalid_facet.facet = "/facet".into();
-    let mut invalid_prop = valid.clone();
-    invalid_prop.props[0].name = " name".into();
-    let mut decoded = DecodedTags::new(
-        vec![
-            valid.clone(),
-            invalid_prop.clone(),
-            invalid_label.clone(),
-            invalid_facet.clone(),
-            Tag::default(),
-            invalid_label.clone(),
-        ],
-        String::new(),
-    );
-    // Must not panic on any debug assertions
-    decoded.reorder_and_dedup();
-    assert_eq!(
-        vec![
-            Tag::default(),
-            invalid_facet,
-            invalid_label,
-            invalid_prop,
-            valid
-        ],
-        decoded.tags
-    );
-    assert!(matches!(
-        decoded.reencode(),
-        Err(EncodeError::InvalidTag { index: 0 })
-    ));
+    assert_eq!("f#a f?p=1#a f?p=1&q=0#a f?p=2#a", decoded.reencode());
 }
 
 #[test]
@@ -671,11 +646,7 @@ fn decode_should_reject_input_with_an_empty_authority() {
 
 #[test]
 fn encode_and_decode_facet_with_colon() {
-    let tag = Tag {
-        label: "label".into(),
-        facet: "genre:house".into(),
-        ..Default::default()
-    };
+    let tag = try_tag("label", "genre:house", vec![]).unwrap();
     let encoded = tag.encode();
     assert_eq!("genre%3Ahouse#label", encoded);
     assert_eq!(tag, encoded.parse().unwrap());
@@ -695,11 +666,7 @@ fn decode_facet_with_unencoded_colon_after_slash() {
 #[test]
 fn encode_and_decode_facet_with_backslashes() {
     for facet in ["\\", "\\a", "a\\", "\\\\", "a\\b", "a/\\", "\\b@20220625"] {
-        let tag = Tag {
-            label: "label".into(),
-            facet: facet.into(),
-            ..Default::default()
-        };
+        let tag = try_tag("label", facet, vec![]).unwrap();
         let encoded = tag.encode();
         assert!(!encoded.contains('\\'), "{encoded}");
         assert_eq!(tag, encoded.parse().unwrap(), "{encoded}");
@@ -733,14 +700,7 @@ fn decode_should_reject_input_with_control_characters() {
         assert!(Tag::decode_str(encoded).is_err(), "{encoded:?}");
     }
     // Control characters are always percent-encoded
-    let tag = Tag {
-        label: "a\nb\0".into(),
-        facet: "c\td\u{7f}".into(),
-        props: vec![Property {
-            name: "e\u{1}".into(),
-            value: "f\rg".into(),
-        }],
-    };
+    let tag = try_tag("a\nb\0", "c\td\u{7f}", vec![prop("e\u{1}", "f\rg")]).unwrap();
     let encoded = tag.encode();
     assert!(
         !encoded.contains(|c: char| c.is_ascii_control()),

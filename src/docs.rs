@@ -3,6 +3,12 @@
 
 //! Documentation and specification
 
-#![expect(rustdoc::invalid_rust_codeblocks)] // Do not interpret code blocks, e.g. license comments.
-#![expect(clippy::doc_markdown)]
+#![expect(
+    rustdoc::invalid_rust_codeblocks,
+    reason = "code blocks in README.md are not Rust code, e.g. license comments"
+)]
+#![expect(
+    clippy::doc_markdown,
+    reason = "README.md is written for a general audience"
+)]
 #![doc = include_str!("../README.md")]

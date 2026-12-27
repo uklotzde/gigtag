@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use jiff::{civil::Date, fmt::strtime};
+use jiff::civil::Date;
 
 use crate::StringTyped;
 
@@ -110,7 +110,7 @@ pub trait Facet: StringTyped + Default + Ord {
     /// # Errors
     ///
     /// Returns an error if the year of the given `date` is negative, because it
-    /// could not be encoded as `yyyy`, or if formatting of the `date` fails.
+    /// could not be encoded as `yyyy`.
     fn from_prefix_with_date_suffix(prefix: &str, date: Date) -> Result<Self, jiff::Error> {
         Self::from_prefix_args_with_date_suffix(format_args!("{prefix}"), date)
     }
@@ -123,17 +123,18 @@ pub trait Facet: StringTyped + Default + Ord {
     /// # Errors
     ///
     /// Returns an error if the year of the given `date` is negative, because it
-    /// could not be encoded as `yyyy`, or if formatting of the `date` fails.
+    /// could not be encoded as `yyyy`.
     fn from_prefix_args_with_date_suffix(
         prefix_args: fmt::Arguments<'_>,
         date: Date,
     ) -> Result<Self, jiff::Error> {
-        let suffix = strtime::format(DATE_LIKE_SUFFIX_FORMAT, date)?;
-        if !is_date_like_suffix(&suffix) {
+        if date.year() < 0 {
             return Err(jiff::Error::from_args(format_args!(
                 "date {date} cannot be encoded as a date-like suffix"
             )));
         }
+        // Formatting only fails for invalid format strings.
+        let suffix = date.strftime(DATE_LIKE_SUFFIX_FORMAT);
         Ok(Self::from_format_args(format_args!(
             "{prefix_args}{suffix}"
         )))

@@ -124,6 +124,7 @@ fn from_prefix_with_date_suffix() {
     for (date, expected) in [
         (Date::constant(2022, 6, 25), "a@20220625"),
         (Date::constant(0, 1, 1), "a@00000101"),
+        (Date::constant(5, 1, 2), "a@00050102"),
         (Date::constant(9999, 12, 31), "a@99991231"),
     ] {
         let facet = String::from_prefix_with_date_suffix("a", date).unwrap();

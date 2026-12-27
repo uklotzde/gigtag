@@ -3,6 +3,8 @@
 
 //! Named properties
 
+use derive_more::{Display, Error};
+
 use crate::StringTyped;
 
 /// Check if the given name is valid.
@@ -41,30 +43,47 @@ pub trait Value: StringTyped + Default + PartialEq {}
 
 impl<T> Value for T where T: StringTyped + Default + PartialEq {}
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-/// A named property
-pub struct Property<N, V> {
-    /// The name
-    pub name: N,
+/// Reason why a name and a value do not form a valid [`Property`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, Error)]
+pub enum InvalidPropertyError {
+    /// The name is empty.
+    #[display("missing property name")]
+    EmptyName,
 
-    /// The value
-    pub value: V,
+    /// The name is invalid, see also [`is_name_valid()`].
+    #[display("invalid property name")]
+    InvalidName,
+}
+
+/// A valid, named property
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Property<N, V> {
+    name: N,
+    value: V,
 }
 
 impl<N, V> Property<N, V>
 where
     N: Name,
 {
-    /// Check for a non-empty name.
-    #[must_use]
-    pub fn has_name(&self) -> bool {
-        !self.name.is_empty()
+    /// Create a property.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`InvalidPropertyError`] if the name is empty or invalid.
+    pub fn new(name: N, value: V) -> Result<Self, InvalidPropertyError> {
+        if name.is_empty() {
+            return Err(InvalidPropertyError::EmptyName);
+        }
+        if !name.is_valid() {
+            return Err(InvalidPropertyError::InvalidName);
+        }
+        Ok(Self { name, value })
     }
 
-    /// Return the valid name.
+    /// Return the valid, non-empty name.
     #[must_use]
-    pub fn name(&self) -> &N {
-        debug_assert!(self.name.is_valid());
+    pub const fn name(&self) -> &N {
         &self.name
     }
 
@@ -74,11 +93,10 @@ where
         &self.value
     }
 
-    /// Check if the property is valid.
-    ///
-    /// The name must be valid and must not be empty.
+    /// Dissolve the property into its name and value.
     #[must_use]
-    pub fn is_valid(&self) -> bool {
-        self.name.is_valid() && self.has_name()
+    pub fn into_parts(self) -> (N, V) {
+        let Self { name, value } = self;
+        (name, value)
     }
 }
