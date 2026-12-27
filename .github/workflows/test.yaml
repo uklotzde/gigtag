@@ -16,6 +16,11 @@ on:
       - main
   workflow_dispatch:
 
+# Cancel superseded runs of pull requests, but never those on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   # Disable incremental compilation for faster from-scratch builds
   CARGO_INCREMENTAL: 0
@@ -47,4 +52,7 @@ jobs:
           shared-key: ${{ github.workflow }}-${{ github.job }}
 
       - name: Run tests
-        run: cargo test --locked --all-features
+        run: cargo test --locked --workspace
+
+      - name: Run tests (all features)
+        run: cargo test --locked --workspace --all-features

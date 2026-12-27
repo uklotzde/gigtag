@@ -28,7 +28,6 @@ repos:
     rev: v0.25.0
     hooks:
       - id: markdownlint-cli2
-        exclude: ^LICENSE\.md$
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3
     hooks:
@@ -64,7 +63,9 @@ repos:
     rev: v1.0
     hooks:
       - id: fmt
-        args: [--all, --]
+        args: [--all]
+        # Already formats the whole workspace, don't repeat this for each batch of files.
+        pass_filenames: false
       - id: clippy
         args: [--locked, --workspace, --all-targets, --, -D, warnings]
       - id: clippy

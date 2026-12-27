@@ -5,17 +5,11 @@
 config:
   default: true
 
-  # The same headline in different nested sections is okay (and necessary for
-  # CHANGELOG.md).
-  no-duplicate-header:
-    allow_different_nesting: true
-
   # We use ordered lists to make stuff easier to read in a text editor.
   ol-prefix:
     style: ordered
 
-  # Not wrapping long lines makes diffs easier to read, especially for prose.
-  # Instead, we should follow the "one sentence per line" pattern.
+  # Line wrapping is handled by oxfmt.
   line-length: false
 
   # Dollar signs are useful to indicate shell commands/type and help
