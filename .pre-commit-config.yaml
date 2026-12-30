@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: The gigtag authors
 # SPDX-License-Identifier: CC0-1.0
 
+default_stages:
+  # Prevent that hooks run twice, triggered by both
+  # the Git commit-msg and the pre-commit hook.
+  - pre-commit
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -24,10 +29,6 @@ repos:
     hooks:
       - id: commitlint
         stages: [commit-msg]
-  - repo: https://github.com/DavidAnson/markdownlint-cli2
-    rev: v0.25.0
-    hooks:
-      - id: markdownlint-cli2
   - repo: https://github.com/codespell-project/codespell
     rev: v2.4.3
     hooks:
@@ -40,7 +41,7 @@ repos:
       - id: check-github-workflows
   # Format code with oxfmt for supported file types.
   - repo: https://github.com/oxc-project/mirrors-oxfmt
-    rev: v0.84.0
+    rev: v0.85.0
     hooks:
       - id: oxfmt
         types_or:
@@ -48,6 +49,16 @@ repos:
           - markdown
           - toml
           - yaml
+  # JSON
+  - repo: https://gitlab.com/bmares/check-json5
+    rev: v1.0.1
+    hooks:
+      - id: check-json5
+  # Markdown
+  - repo: https://github.com/DavidAnson/markdownlint-cli2
+    rev: v0.25.0
+    hooks:
+      - id: markdownlint-cli2
   # TOML
   # TODO: Re-enable when fixed or replace/delete.
   # - repo: https://github.com/ComPWA/taplo-pre-commit
@@ -59,23 +70,34 @@ repos:
     rev: v6.3.0
     hooks:
       - id: reuse
-  - repo: https://github.com/doublify/pre-commit-rust
-    rev: v1.0
-    hooks:
-      - id: fmt
-        args: [--all]
-        # Already formats the whole workspace, don't repeat this for each batch of files.
-        pass_filenames: false
-      - id: clippy
-        args: [--locked, --workspace, --all-targets, --, -D, warnings]
-      - id: clippy
-        name: clippy (all-features)
-        args: [--locked, --workspace, --all-features, --all-targets, --, -D, warnings]
   - repo: local
     hooks:
+      # The cargo commands process the whole workspace,
+      # don't repeat them for each batch of files.
+      - id: cargo-fmt
+        name: cargo-fmt
+        entry: cargo fmt
+        language: system
+        types: [rust]
+        pass_filenames: false
+        args: [--all]
+      - id: cargo-clippy
+        name: cargo-clippy
+        entry: cargo clippy
+        language: system
+        types: [rust]
+        pass_filenames: false
+        args: [--locked, --workspace, --all-targets, --, -D, warnings]
+      - id: cargo-clippy-all-features
+        name: cargo-clippy (all-features)
+        entry: cargo clippy
+        language: system
+        types: [rust]
+        pass_filenames: false
+        args: [--locked, --workspace, --all-features, --all-targets, --, -D, warnings]
       - id: cargo-doc
         name: cargo-doc
         entry: env RUSTDOCFLAGS=-Dwarnings cargo
         language: system
         pass_filenames: false
-        args: [doc, --locked, --workspace, --no-deps]
+        args: [doc, --locked, --workspace, --no-deps, --all-features]

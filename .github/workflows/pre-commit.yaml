@@ -3,7 +3,7 @@
 
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow
 
-# Same as file name
+# Same as file name.
 name: pre-commit
 
 permissions:
@@ -22,8 +22,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Disable incremental compilation for faster from-scratch builds
+  # Disable incremental compilation for faster from-scratch builds.
   CARGO_INCREMENTAL: 0
+  # Disable debug info to improve cache efficiency
+  CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: short
 

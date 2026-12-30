@@ -33,10 +33,14 @@ compact_str = ["dep:compact_str"]
 # Implement trait StringTyped for SmolStr.
 smol_str = ["dep:smol_str"]
 
+[profile.release]
+trim-paths = "object"
+
 [lints.rust]
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
 let_underscore = "warn"
 missing_debug_implementations = "warn"
-rust_2018_idioms = "warn"
 unreachable_pub = "warn"
 unsafe_code = "warn"
 unused = "warn"
@@ -45,4 +49,13 @@ unused = "warn"
 pedantic = "warn"
 clone_on_ref_ptr = "warn"
 missing_const_for_fn = "warn"
-self_named_module_files = "warn"
+mod_module_files = "warn"
+
+# Repetitions of module/type names occur frequently when using many
+# modules for keeping the size of the source files handy. Often
+# types have the same name as their parent module.
+module_name_repetitions = "allow"
+
+# Repeating the type name in `Default::default()` expressions is not needed
+# as long as the context is obvious.
+default_trait_access = "allow"

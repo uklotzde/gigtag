@@ -25,7 +25,7 @@ setup:
     # Ignore rustup failures, because not everyone might use it
     rustup self update || true
     # cargo-edit is needed for `cargo upgrade`
-    cargo install just cargo-edit
+    cargo install just cargo-deny cargo-edit
     pip install -U pre-commit
     #pre-commit install --hook-type commit-msg --hook-type pre-commit
 
@@ -38,3 +38,7 @@ upgrade: setup
 # Run pre-commit hooks
 pre-commit:
     pre-commit run --all-files
+
+# Audit dependencies
+audit-dependencies:
+    cargo deny check
