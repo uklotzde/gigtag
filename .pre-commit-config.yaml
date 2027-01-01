@@ -83,14 +83,14 @@ repos:
         args: [--all]
       - id: cargo-clippy
         name: cargo-clippy
-        entry: cargo clippy
+        entry: env CARGO_BUILD_WARNINGS=deny cargo clippy
         language: system
         types: [rust]
         pass_filenames: false
         args: [--locked, --workspace, --all-targets, --, -D, warnings]
       - id: cargo-clippy-all-features
         name: cargo-clippy (all-features)
-        entry: cargo clippy
+        entry: env CARGO_BUILD_WARNINGS=deny cargo clippy
         language: system
         types: [rust]
         pass_filenames: false
